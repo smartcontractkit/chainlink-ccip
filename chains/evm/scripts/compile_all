@@ -122,6 +122,7 @@ compileContract rmn/RMN
 compileContract rmn/RMNProxy
 
 compileContract CREATE2Factory
+compileContract CREATE2FactoryTron
 compileContract TokenPoolFactory
 
 # Pools

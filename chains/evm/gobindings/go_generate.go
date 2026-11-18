@@ -19,6 +19,7 @@ package ccip
 //go:generate go run ./wrap ccip EtherSenderReceiver ether_sender_receiver
 
 //go:generate go run ./wrap ccip CREATE2Factory create2_factory
+//go:generate go run ./wrap ccip CREATE2FactoryTron create2_factory_tron
 //go:generate go run ./wrap ccip TokenPoolFactory token_pool_factory
 
 // Pools
