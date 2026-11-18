@@ -1,32 +1,21 @@
 package create2_factory
 
 import (
-	_ "embed"
-	"strings"
-
-	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
 	chainsel "github.com/smartcontractkit/chain-selectors"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/utils/operations/contract"
-	"github.com/smartcontractkit/chainlink-ccip/chains/evm/gobindings/generated/v2_0_0/create2_factory"
+	create2_factory_tron "github.com/smartcontractkit/chainlink-ccip/chains/evm/gobindings/generated/v2_0_0/create2_factory_tron"
 	cldf_deployment "github.com/smartcontractkit/chainlink-deployments-framework/deployment"
 )
-
-// create2FactoryTronBin is generated from CREATE2FactoryTron.sol with:
-// forge build contracts/CREATE2FactoryTron.sol
-// jq -r '.bytecode.object' foundry-artifacts/CREATE2FactoryTron.sol/CREATE2FactoryTron.json > create2_factory_tron.bin
-//
-//go:embed create2_factory_tron.bin
-var create2FactoryTronBin string
 
 var DeployTron = contract.NewDeploy(contract.DeployParams[ConstructorArgs]{
 	Name:             "create2-factory:deploy-tron",
 	Version:          Version,
 	Description:      "Deploys the CREATE2Factory contract with TVM CREATE2 address derivation",
-	ContractMetadata: &bind.MetaData{ABI: create2_factory.CREATE2FactoryABI},
+	ContractMetadata: create2_factory_tron.CREATE2FactoryTronMetaData,
 	BytecodeByTypeAndVersion: map[string]contract.Bytecode{
 		cldf_deployment.NewTypeAndVersion(ContractType, *Version).String(): {
-			EVM: common.FromHex(strings.TrimSpace(create2FactoryTronBin)),
+			EVM: common.FromHex(create2_factory_tron.CREATE2FactoryTronBin),
 		},
 	},
 	Validate: func(ConstructorArgs) error { return nil },
