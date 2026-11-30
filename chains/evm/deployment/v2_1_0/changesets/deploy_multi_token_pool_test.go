@@ -297,16 +297,23 @@ func TestDeployMultiTokenPoolsSameReporterReplaysDeploymentAndRechecksAuthorizat
 func TestDeployMultiTokenPoolRejectsInvalidReusedPoolConfigManager(t *testing.T) {
 	tests := []struct {
 		name        string
-		mutate      func(t *testing.T, chain evm.Chain, refs []datastore.AddressRef)
+		mutate      func(t *testing.T, b cldf_ops.Bundle, chain evm.Chain, refs []datastore.AddressRef)
 		expectedErr string
 	}{
 		{
 			name: "miswired recorded store",
-			mutate: func(t *testing.T, _ evm.Chain, refs []datastore.AddressRef) {
+			mutate: func(t *testing.T, b cldf_ops.Bundle, chain evm.Chain, refs []datastore.AddressRef) {
 				t.Helper()
+				qualifier := "miswired-store"
+				replacementStore, err := contract.MaybeDeployContract(b, connection_policy_store.Deploy, chain, contract.DeployInput[connection_policy_store.ConstructorArgs]{
+					ChainSelector:  multiTokenPoolEVMTestChainSel,
+					TypeAndVersion: cldf.NewTypeAndVersion(connection_policy_store.ContractType, *connection_policy_store.Version),
+					Qualifier:      &qualifier,
+				}, nil)
+				require.NoError(t, err)
 				for i := range refs {
 					if refs[i].Type == datastore.ContractType(connection_policy_store.ContractType) {
-						refs[i].Address = common.HexToAddress("0xdead").Hex()
+						refs[i].Address = replacementStore.Address
 						return
 					}
 				}
@@ -316,7 +323,7 @@ func TestDeployMultiTokenPoolRejectsInvalidReusedPoolConfigManager(t *testing.T)
 		},
 		{
 			name: "recorded manager is an EOA",
-			mutate: func(t *testing.T, chain evm.Chain, refs []datastore.AddressRef) {
+			mutate: func(t *testing.T, b cldf_ops.Bundle, chain evm.Chain, refs []datastore.AddressRef) {
 				t.Helper()
 				for i := range refs {
 					if refs[i].Type == datastore.ContractType(pool_config_manager.ContractType) {
@@ -338,7 +345,7 @@ func TestDeployMultiTokenPoolRejectsInvalidReusedPoolConfigManager(t *testing.T)
 			firstOut := applyMultiTokenPoolDeployment(t, e, chain.DeployerKey.From.Hex())
 			firstRefs, err := firstOut.DataStore.Addresses().Fetch()
 			require.NoError(t, err)
-			test.mutate(t, chain, firstRefs)
+			test.mutate(t, e.OperationsBundle, chain, firstRefs)
 			installMultiTokenPoolDataStore(t, e, append(prerequisites, firstRefs...))
 
 			nonceBefore, err := chain.Client.PendingNonceAt(t.Context(), chain.DeployerKey.From)
@@ -526,7 +533,7 @@ func TestDeployMultiTokenPoolPreparesStoreAuthorizationForNonDeployerOwner(t *te
 	require.NotContains(t, authorizedCallers, managerAddress, "the prepared write must not execute directly")
 }
 
-func TestDeployMultiTokenPoolRejectsWrongSelectedTimelockForPreparedAuthorization(t *testing.T) {
+func TestDeployMultiTokenPoolRejectsWrongSelectedTimelockForAuthorization(t *testing.T) {
 	e, err := environment.New(t.Context(), environment.WithEVMSimulatedWithConfig(t, []uint64{multiTokenPoolEVMTestChainSel}, onchain.EVMSimLoaderConfig{NumAdditionalAccounts: 1}))
 	require.NoError(t, err)
 	prerequisites := deployMultiTokenPoolPrerequisites(t, e)
@@ -561,7 +568,7 @@ func TestDeployMultiTokenPoolRejectsWrongSelectedTimelockForPreparedAuthorizatio
 	nonceBefore, err := chain.Client.PendingNonceAt(t.Context(), chain.DeployerKey.From)
 	require.NoError(t, err)
 	_, err = cldf_ops.ExecuteSequence(e.OperationsBundle, sequences.AuthorizeMultiTokenPool, e.BlockChains, input)
-	require.ErrorContains(t, err, "not the selected timelock")
+	require.ErrorContains(t, err, "neither the deployer nor the selected timelock")
 	require.ErrorContains(t, err, actualOwner.From.Hex())
 	nonceAfter, err := chain.Client.PendingNonceAt(t.Context(), chain.DeployerKey.From)
 	require.NoError(t, err)
@@ -956,6 +963,74 @@ func TestDeployMultiTokenPoolVerifyComparesConfiguredAdminWithReusedPoolConfigMa
 	err := changeset.VerifyPreconditions(*e, multiTokenPoolTestConfig(chain.Users[0].From.Hex()))
 	require.ErrorContains(t, err, "has default admin")
 	require.ErrorContains(t, err, "the admin is not changed on reuse")
+}
+
+func TestDeployMultiTokenPoolRejectsNonContractStoreBeforeDependentDeployments(t *testing.T) {
+	e, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{multiTokenPoolEVMTestChainSel}))
+	require.NoError(t, err)
+	prerequisites := deployMultiTokenPoolPrerequisites(t, e)
+	chain := e.BlockChains.EVMChains()[multiTokenPoolEVMTestChainSel]
+	admin := chain.DeployerKey.From.Hex()
+	storeRef := datastore.AddressRef{
+		ChainSelector: multiTokenPoolEVMTestChainSel,
+		Type:          datastore.ContractType(connection_policy_store.ContractType),
+		Version:       connection_policy_store.Version,
+		Qualifier:     "customer-a",
+		Address:       common.HexToAddress("0xdead").Hex(), // no contract code
+	}
+	installMultiTokenPoolDataStore(t, e, append(prerequisites, storeRef))
+	nonceBefore, err := chain.Client.PendingNonceAt(t.Context(), chain.DeployerKey.From)
+	require.NoError(t, err)
+
+	changeset := tokens.DeployMultiTokenPools(tokens.GetMultiTokenPoolAdapterRegistry(), changeset_utils.NewMCMSReaderRegistry())
+	cfg := multiTokenPoolTestConfig(admin)
+	err = changeset.VerifyPreconditions(*e, cfg)
+	require.ErrorContains(t, err, "failed to read the authorized callers of recorded ConnectionPolicyStore")
+	_, err = changeset.Apply(*e, cfg)
+	require.ErrorContains(t, err, "failed to read the authorized callers of recorded ConnectionPolicyStore")
+	nonceAfter, err := chain.Client.PendingNonceAt(t.Context(), chain.DeployerKey.From)
+	require.NoError(t, err)
+	require.Equal(t, nonceBefore, nonceAfter, "an invalid reused store must not allow dependent deployments")
+}
+
+func TestDeployMultiTokenPoolRejectsUnrelatedStoreOwnerBeforeDependentDeployments(t *testing.T) {
+	e, err := environment.New(t.Context(), environment.WithEVMSimulatedWithConfig(t, []uint64{multiTokenPoolEVMTestChainSel}, onchain.EVMSimLoaderConfig{NumAdditionalAccounts: 1}))
+	require.NoError(t, err)
+	prerequisites := deployMultiTokenPoolPrerequisites(t, e)
+	chain := e.BlockChains.EVMChains()[multiTokenPoolEVMTestChainSel]
+	admin := chain.DeployerKey.From.Hex()
+	qualifier := "customer-a"
+	storeRef, err := contract.MaybeDeployContract(e.OperationsBundle, connection_policy_store.Deploy, chain, contract.DeployInput[connection_policy_store.ConstructorArgs]{
+		ChainSelector:  multiTokenPoolEVMTestChainSel,
+		TypeAndVersion: cldf.NewTypeAndVersion(connection_policy_store.ContractType, *connection_policy_store.Version),
+		Qualifier:      &qualifier,
+	}, nil)
+	require.NoError(t, err)
+
+	store, err := connection_policy_store_bindings.NewConnectionPolicyStore(common.HexToAddress(storeRef.Address), chain.Client)
+	require.NoError(t, err)
+	unrelatedOwner := chain.Users[0]
+	transferTx, err := store.TransferOwnership(chain.DeployerKey, unrelatedOwner.From)
+	require.NoError(t, err)
+	_, err = chain.Confirm(transferTx)
+	require.NoError(t, err)
+	acceptTx, err := store.AcceptOwnership(unrelatedOwner)
+	require.NoError(t, err)
+	_, err = chain.Confirm(acceptTx)
+	require.NoError(t, err)
+
+	installMultiTokenPoolDataStore(t, e, append(prerequisites, storeRef))
+	nonceBefore, err := chain.Client.PendingNonceAt(t.Context(), chain.DeployerKey.From)
+	require.NoError(t, err)
+	changeset := tokens.DeployMultiTokenPools(tokens.GetMultiTokenPoolAdapterRegistry(), changeset_utils.NewMCMSReaderRegistry())
+	cfg := multiTokenPoolTestConfig(admin)
+	err = changeset.VerifyPreconditions(*e, cfg)
+	require.ErrorContains(t, err, "neither the deployer nor the selected timelock")
+	_, err = changeset.Apply(*e, cfg)
+	require.ErrorContains(t, err, "neither the deployer nor the selected timelock")
+	nonceAfter, err := chain.Client.PendingNonceAt(t.Context(), chain.DeployerKey.From)
+	require.NoError(t, err)
+	require.Equal(t, nonceBefore, nonceAfter, "an unauthorizable reused store must not allow dependent deployments")
 }
 
 func TestDeployMultiTokenPoolVerifyComparesReusedPoolRouterAndRMNProxy(t *testing.T) {

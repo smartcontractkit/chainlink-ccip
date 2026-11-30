@@ -228,6 +228,9 @@ func deployedRefsDescription(ds *datastore.MemoryDataStore, reports []cldf_ops.R
 	seen := make(map[string]struct{})
 	lines := make([]string, 0)
 	add := func(ref datastore.AddressRef) {
+		if ref.Address == "" {
+			return
+		}
 		line := fmt.Sprintf("%s at %s", datastore_utils.SprintRef(ref), ref.Address)
 		if _, ok := seen[line]; ok {
 			return
@@ -241,6 +244,9 @@ func deployedRefsDescription(ds *datastore.MemoryDataStore, reports []cldf_ops.R
 		}
 	}
 	for _, report := range reports {
+		if report.Err != nil {
+			continue
+		}
 		switch ref := report.Output.(type) {
 		case datastore.AddressRef:
 			add(ref)

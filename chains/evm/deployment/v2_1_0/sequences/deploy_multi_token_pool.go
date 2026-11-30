@@ -378,6 +378,84 @@ func checkZkSyncMultiTokenPoolDeployment(chain evm.Chain, existing []datastore.A
 	return nil
 }
 
+// checkReusedStoresOnChain verifies each recorded policy store before any dependent contract is
+// deployed.
+func checkReusedStoresOnChain(
+	b cldf_ops.Bundle,
+	chain evm.Chain,
+	existing []datastore.AddressRef,
+	input tokens.DeployMultiTokenPoolInput,
+) error {
+	var recordedManager *common.Address
+	if managerRef, ok := findExistingDeployment(existing, pool_config_manager.ContractType, pool_config_manager.Version, input.PoolQualifier); ok && common.IsHexAddress(managerRef.Address) {
+		address := common.HexToAddress(managerRef.Address)
+		recordedManager = &address
+	}
+	var deployer common.Address
+	if chain.DeployerKey != nil {
+		deployer = chain.DeployerKey.From
+	}
+	var selectedTimelock common.Address
+	if common.IsHexAddress(input.SelectedTimelockAddress) {
+		selectedTimelock = common.HexToAddress(input.SelectedTimelockAddress)
+	}
+
+	stores := []struct {
+		name         string
+		contractType cldf_deployment.ContractType
+		version      *semver.Version
+		getCallers   *cldf_ops.Operation[contract.FunctionInput[struct{}], []common.Address, evm.Chain]
+		getOwner     *cldf_ops.Operation[contract.FunctionInput[struct{}], common.Address, evm.Chain]
+	}{
+		{"ConnectionPolicyStore", connection_policy_store.ContractType, connection_policy_store.Version, connection_policy_store.GetAllAuthorizedCallers, connection_policy_store.Owner},
+		{"FeePolicyStore", fee_policy_store.ContractType, fee_policy_store.Version, fee_policy_store.GetAllAuthorizedCallers, fee_policy_store.Owner},
+		{"SecurityPolicyStore", security_policy_store.ContractType, security_policy_store.Version, security_policy_store.GetAllAuthorizedCallers, security_policy_store.Owner},
+	}
+	for _, store := range stores {
+		ref, ok := findExistingDeployment(existing, store.contractType, store.version, input.PoolQualifier)
+		if !ok {
+			continue
+		}
+		if !common.IsHexAddress(ref.Address) {
+			return fmt.Errorf("recorded %s address %q on chain %d is invalid", store.name, ref.Address, chain.Selector)
+		}
+		if b.GetContext == nil {
+			return errors.New("an operations bundle is required to read the recorded policy stores")
+		}
+		address := common.HexToAddress(ref.Address)
+		callers, err := cldf_ops.ExecuteOperation(
+			b,
+			store.getCallers,
+			chain,
+			contract.FunctionInput[struct{}]{ChainSelector: chain.Selector, Address: address},
+			cldf_ops.WithForceExecute[contract.FunctionInput[struct{}], evm.Chain](),
+		)
+		if err != nil {
+			return fmt.Errorf("failed to read the authorized callers of recorded %s at %s on chain %d; the address is not a deployed %s: %w", store.name, ref.Address, chain.Selector, store.name, err)
+		}
+		if recordedManager != nil && slices.Contains(callers.Output, *recordedManager) {
+			continue
+		}
+		owner, err := cldf_ops.ExecuteOperation(
+			b,
+			store.getOwner,
+			chain,
+			contract.FunctionInput[struct{}]{ChainSelector: chain.Selector, Address: address},
+			cldf_ops.WithForceExecute[contract.FunctionInput[struct{}], evm.Chain](),
+		)
+		if err != nil {
+			return fmt.Errorf("failed to read the owner of recorded %s at %s on chain %d: %w", store.name, ref.Address, chain.Selector, err)
+		}
+		if owner.Output != deployer && owner.Output != selectedTimelock {
+			return fmt.Errorf(
+				"recorded %s at %s on chain %d is owned by %s, which is neither the deployer nor the selected timelock; the PoolConfigManager cannot be authorized on it",
+				store.name, ref.Address, chain.Selector, owner.Output,
+			)
+		}
+	}
+	return nil
+}
+
 // checkReusedStackOnChain verifies constructor wiring that the datastore refs alone cannot prove.
 // All reads bypass the operations cache so retries cannot authorize a stale or retired manager.
 func checkReusedStackOnChain(
@@ -389,6 +467,9 @@ func checkReusedStackOnChain(
 ) error {
 	qualifier := input.PoolQualifier
 	tokenAdminRegistry := deps.tokenAdminRegistry
+	if err := checkReusedStoresOnChain(b, chain, existing, input); err != nil {
+		return err
+	}
 	managerRef, managerExists := findExistingDeployment(existing, pool_config_manager.ContractType, pool_config_manager.Version, qualifier)
 	if !managerExists {
 		return nil
