@@ -27,9 +27,27 @@ func SetOCR3Config(deployerReg *deploycore.DeployerRegistry, mcmsReg *changesets
 
 func setOCR3ConfigVerify(_ *deploycore.DeployerRegistry, _ *changesets.MCMSReaderRegistry) func(cldf.Environment, deploycore.SetOCR3ConfigArgs) error {
 	return func(e cldf.Environment, cfg deploycore.SetOCR3ConfigArgs) error {
-		// TODO: implement
-		return nil
+		_, err := selectedPluginTypes(cfg.PluginTypes)
+		return err
 	}
+}
+
+// selectedPluginTypes returns the set of plugins an update is limited to, or nil when it covers all of them.
+func selectedPluginTypes(pluginTypes []ccipocr3.PluginType) (map[ccipocr3.PluginType]struct{}, error) {
+	if len(pluginTypes) == 0 {
+		return nil, nil
+	}
+	selected := make(map[ccipocr3.PluginType]struct{}, len(pluginTypes))
+	for _, pluginType := range pluginTypes {
+		if pluginType != ccipocr3.PluginTypeCCIPCommit && pluginType != ccipocr3.PluginTypeCCIPExec {
+			return nil, fmt.Errorf("unsupported OCR plugin type: %d", pluginType)
+		}
+		if _, ok := selected[pluginType]; ok {
+			return nil, fmt.Errorf("duplicate OCR plugin type: %s", pluginType.String())
+		}
+		selected[pluginType] = struct{}{}
+	}
+	return selected, nil
 }
 
 func ocr3ConfigArgs(e cldf.Environment, homeChainSelector uint64, chainSelector uint64, configType utils.ConfigType) ([]deploycore.OCR3ConfigArgs, error) {
@@ -101,6 +119,10 @@ func setOCR3ConfigApply(d *deploycore.DeployerRegistry, mcmsRegistry *changesets
 	return func(e cldf.Environment, cfg deploycore.SetOCR3ConfigArgs) (cldf.ChangesetOutput, error) {
 		reports := make([]cldf_ops.Report[any, any], 0)
 		batchOps := make([]mcms_types.BatchOperation, 0)
+		selected, err := selectedPluginTypes(cfg.PluginTypes)
+		if err != nil {
+			return cldf.ChangesetOutput{}, err
+		}
 		for _, selector := range cfg.RemoteChainSels {
 			family, err := chain_selectors.GetSelectorFamily(selector)
 			if err != nil {
@@ -116,6 +138,9 @@ func setOCR3ConfigApply(d *deploycore.DeployerRegistry, mcmsRegistry *changesets
 			}
 			configs := make(map[ccipocr3.PluginType]deploycore.OCR3ConfigArgs, 2)
 			for _, arg := range args {
+				if _, ok := selected[arg.PluginType]; selected != nil && !ok {
+					continue
+				}
 				configs[arg.PluginType] = arg
 			}
 			ocrReport, err := cldf_ops.ExecuteSequence(e.OperationsBundle, adapter.SetOCR3Config(), e.BlockChains,
