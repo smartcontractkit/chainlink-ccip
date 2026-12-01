@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/utils"
+	soladaptersV1_0_0 "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_0_0/adapters"
 	fqops "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/operations/fee_quoter"
 	offrampops "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/operations/offramp"
 	rmnremoteops "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/operations/rmn_remote"
@@ -21,6 +22,7 @@ import (
 	_ "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/sequences"
 	mcmsapi "github.com/smartcontractkit/chainlink-ccip/deployment/deploy"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/testhelpers"
+	tokensapi "github.com/smartcontractkit/chainlink-ccip/deployment/tokens"
 	common_utils "github.com/smartcontractkit/chainlink-ccip/deployment/utils"
 	mcmsreaderapi "github.com/smartcontractkit/chainlink-ccip/deployment/utils/changesets"
 	datastore_utils "github.com/smartcontractkit/chainlink-ccip/deployment/utils/datastore"
@@ -240,6 +242,23 @@ var solanaContracts = map[string]datastore.ContractType{
 }
 
 func PreloadSolanaEnvironment(t *testing.T, chainSelector uint64) (string, *datastore.MemoryDataStore, error) {
+	// NOTE: each chain usually has only one token admin registry, so there should only be one
+	// way to resolve that contract and hence one TokenAdminRegistryManager registration per chain
+	// family regardless of version. Registering multiple implementations is strongly discouraged
+	// because then the implementation that will be used depends on the order that Go decides to
+	// run the init() functions for each import, so there could be ambiguity as to which implementation
+	// is actually used. Previously, Solana had one TokenAdminRegistryManager which was registered in
+	// chains/solana/deployment/v1_0_0/adapters/init.go, but now the Solana v2 tooling re-registers a
+	// TokenAdminRegistryManager in the chainlink-ccip-solana repo causing a conflict whenever these
+	// two repos are imported into the same project. To fix this, we've made the chainlink-ccip-solana
+	// repo's TokenAdminRegistryManager implementation the canonical one, and removed the side-effect
+	// registration from this repo. Given that we can't import chainlink-ccip-solana into this repo
+	// (circular dependency), we need to explicitly register the Solana v1 TokenAdminRegistryManager
+	// implementation where applicable to prevent existing tests from breaking. This is a deliberate
+	// choice to ensure that the v2 tooling is used for Solana deployments, and it should be the only
+	// implementation registered for the Solana chain family.
+	tokensapi.GetTokenAdapterRegistry().RegisterTokenAdminRegistryManager(chain_selectors.FamilySolana, &soladaptersV1_0_0.SolanaAdminRegistryManager{})
+
 	programsPath := t.TempDir()
 	ds := datastore.NewMemoryDataStore()
 	err := utils.DownloadSolanaCCIPProgramArtifacts(t.Context(), programsPath, utils.VersionToShortCommitSHA[utils.VersionSolanaV1_6_0])
