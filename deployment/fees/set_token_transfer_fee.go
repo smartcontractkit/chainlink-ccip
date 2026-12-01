@@ -219,9 +219,8 @@ func inferTokenTransferFeeArgs(e cldf.Environment, onRampAdapter FeeAdapter, fqA
 		e.Logger.Infof("Token transfer fee config for src %d, dst %d, and token %s is not set on-chain; using OnRamp-version defaults: %+v", src, dst, cfg.Address, fallbacks)
 	}
 
-	// For resets: the adapter substitutes valid defaults whenever a config is disabled, so an
-	// explicit disable carries no values of its own - skip when the token is already disabled
-	// on-chain.
+	// An explicit disable carries no values of its own: the adapter substitutes
+	// valid defaults, so skip when the token is already disabled on-chain.
 	resolved := cfg.FeeArgs.Resolve(fallbacks)
 	if !resolved.IsEnabled && !onchainCfg.IsEnabled {
 		e.Logger.Infof("Token transfer fee config for src %d, dst %d, and token %s is already disabled on-chain; skipping update", src, dst, cfg.Address)
