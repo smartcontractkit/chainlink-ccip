@@ -135,7 +135,7 @@ func makeApply(feeRegistry *FeeAdapterRegistry, mcmsRegistry *changesets.MCMSRea
 				// Version inference part 3: the fee quoter adapter is used to configure the fees
 				dstSettings := map[string]*TokenTransferFeeArgs{}
 				for _, feeCfg := range dst.Settings {
-					args, shouldApply, err := inferTokenTransferFeeArgs(e, onRampAdp, onRampRef, feeQuoterAdp, feeQuoterRef, src.Selector, dst.Selector, feeCfg)
+					args, shouldApply, err := inferTokenTransferFeeArgs(e, onRampAdp, feeQuoterAdp, feeQuoterRef, src.Selector, dst.Selector, feeCfg)
 					if err != nil {
 						return cldf.ChangesetOutput{}, fmt.Errorf("failed to infer token transfer fee args for token %s: %w", feeCfg.Address, err)
 					}
@@ -189,7 +189,7 @@ func makeApply(feeRegistry *FeeAdapterRegistry, mcmsRegistry *changesets.MCMSRea
 	}
 }
 
-func inferTokenTransferFeeArgs(e cldf.Environment, onRampAdapter FeeAdapter, onRampRef datastore.AddressRef, fqAdapter FeeAdapter, fq datastore.AddressRef, src uint64, dst uint64, cfg TokenTransferFee) (*TokenTransferFeeArgs, bool, error) {
+func inferTokenTransferFeeArgs(e cldf.Environment, onRampAdapter FeeAdapter, fqAdapter FeeAdapter, fq datastore.AddressRef, src uint64, dst uint64, cfg TokenTransferFee) (*TokenTransferFeeArgs, bool, error) {
 	e.Logger.Infof("Inferring token transfer fee config for src %d, dst %d, and token %s", src, dst, cfg.Address)
 	onchainCfg, err := fqAdapter.GetOnchainTokenTransferFeeConfig(e.OperationsBundle, e.BlockChains, fq, src, dst, cfg.Address)
 	if err != nil {
@@ -216,18 +216,6 @@ func inferTokenTransferFeeArgs(e cldf.Environment, onRampAdapter FeeAdapter, onR
 		// has no token network fee and the FeeQuoter is the only charge. Resolving the default from the OnRamp
 		// adapter keeps that version-specific knowledge in the adapter.
 		fallbacks = onRampAdapter.GetDefaultTokenTransferFeeConfig(src, dst)
-		// NOTE: a lane that charges a token network fee already covers the standard charge, so the FeeQuoter
-		// default must be zero to avoid double charging. A lane with no network fee (including a legacy lane
-		// on an upgraded Router) keeps the lane default.
-		if reader, ok := onRampAdapter.(OnRampDestChainConfigReader); ok {
-			onRampCfg, err := reader.GetOnchainOnRampDestChainConfig(e.OperationsBundle, e.BlockChains, onRampRef, src, dst)
-			if err != nil {
-				return nil, false, fmt.Errorf("failed to read OnRamp dest chain config for src %d and dst %d: %w", src, dst, err)
-			}
-			if onRampCfg.TokenNetworkFeeUSDCents > 0 {
-				fallbacks.MinFeeUSDCents = 0
-			}
-		}
 		e.Logger.Infof("Token transfer fee config for src %d, dst %d, and token %s is not set on-chain; using OnRamp-version defaults: %+v", src, dst, cfg.Address, fallbacks)
 	}
 
