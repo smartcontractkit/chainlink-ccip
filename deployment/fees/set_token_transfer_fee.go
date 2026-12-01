@@ -211,10 +211,10 @@ func inferTokenTransferFeeArgs(e cldf.Environment, onRampAdapter FeeAdapter, fqA
 		fallbacks = onchainCfg
 		e.Logger.Infof("Token transfer fee config for src %d, dst %d, and token %s is already set on-chain; using on-chain values as defaults: %+v", src, dst, cfg.Address, fallbacks)
 	} else {
-		// NOTE: the default depends on the OnRamp version, not the FeeQuoter version: a 2.0 OnRamp charges
-		// the lane's token network fee on top, so the FeeQuoter default must be zero, whereas a 1.x OnRamp
-		// has no token network fee and the FeeQuoter is the only charge. Resolving the default from the OnRamp
-		// adapter keeps that version-specific knowledge in the adapter.
+		// NOTE: the default comes from the adapter resolved for the OnRamp version, which encodes that
+		// version's fee model. Callers must not zero it here: on Solana the per-token config is shared with
+		// the still-open 1.6 send path and the FeeQuoter fee stacks with the network fee, so zeroing would
+		// remove the token premium from 1.6 senders.
 		fallbacks = onRampAdapter.GetDefaultTokenTransferFeeConfig(src, dst)
 		e.Logger.Infof("Token transfer fee config for src %d, dst %d, and token %s is not set on-chain; using OnRamp-version defaults: %+v", src, dst, cfg.Address, fallbacks)
 	}
