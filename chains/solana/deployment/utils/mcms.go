@@ -5,7 +5,7 @@ import (
 	cldf_solana "github.com/smartcontractkit/chainlink-deployments-framework/chain/solana"
 	cldf_datastore "github.com/smartcontractkit/chainlink-deployments-framework/datastore"
 
-	"github.com/smartcontractkit/chainlink-ccip/chains/solana/governance"
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/governance"
 )
 
 // GetAllMCMS returns the 1.6.0 MCMS refs of the chain; see governance.GetAllMCMS.

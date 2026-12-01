@@ -20,7 +20,7 @@ import (
 
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/shared"
 	solanastateview "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/shared/stateview/solana"
-	"github.com/smartcontractkit/chainlink-ccip/chains/solana/governance"
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/governance"
 )
 
 func ValidateMCMSConfigSolana(

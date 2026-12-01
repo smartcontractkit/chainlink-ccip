@@ -15,7 +15,7 @@ import (
 	cldf_deployment "github.com/smartcontractkit/chainlink-deployments-framework/deployment"
 	"github.com/smartcontractkit/mcms/types"
 
-	"github.com/smartcontractkit/chainlink-ccip/chains/solana/governance"
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/governance"
 )
 
 const (
