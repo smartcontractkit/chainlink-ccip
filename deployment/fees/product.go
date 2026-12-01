@@ -96,16 +96,17 @@ func newFeeAdapterRegistry() *FeeAdapterRegistry {
 	}
 }
 
-// RegisterFeeResolver registers a new resolver.
+// RegisterFeeResolver registers a resolver and panics if the chain family already has one.
 func (r *FeeAdapterRegistry) RegisterFeeResolver(chainFamily string, resolver FeeResolver) {
 	id := newFeeResolverID(chainFamily)
 
 	r.muResolvers.Lock()
 	defer r.muResolvers.Unlock()
 
-	if _, exists := r.resolvers[id]; !exists {
-		r.resolvers[id] = resolver
+	if existing, exists := r.resolvers[id]; exists {
+		panic(fmt.Errorf("fee resolver for chain family %q already registered: existing %T, attempted %T", chainFamily, existing, resolver))
 	}
+	r.resolvers[id] = resolver
 }
 
 // RegisterFeeAdapter registers a new adapter.
