@@ -391,12 +391,10 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 				if err != nil {
 					return nil, nil, nil, fmt.Errorf("failed to derive remote token decimals for remote chain selector %d: %w", remoteSelector, err)
 				}
-				// The new pool's RemoteToken slot carries the remote family's
-				// destination-side encoding (DestTokenBytesProvider), resolved
-				// from the ref — NOT the legacy pool's stored bytes, which are
-				// the pre-existing convention and may predate a family's split
-				// encoding. The legacy bytes stay in use above for the legacy
-				// migrator and derivation APIs, which operate on native bytes.
+				// The new pool's RemoteToken uses the remote family's dest
+				// encoding (remoteDestTokenBytes), not the legacy pool's stored
+				// bytes; the legacy bytes stay with the legacy migrator and the
+				// native-bytes derivation APIs above.
 				remoteDestToken, err := remoteDestTokenBytes(remoteAdapter, remoteTokenRef)
 				if err != nil {
 					return nil, nil, nil, fmt.Errorf("failed to convert remote token to dest bytes for remote chain selector %d: %w", remoteSelector, err)
@@ -525,10 +523,8 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("failed to convert token ref to bytes for reverse propagation on chain selector %d: %w", selector, err)
 			}
-			// Destination-side form: what a peer pool stores as its RemoteToken
-			// for sends to this chain (families whose dest-token encoding
-			// differs from native, e.g. Stellar strkeys, provide it via
-			// DestTokenBytesProvider).
+			// Dest form: the bytes a peer pool stores as its RemoteToken for
+			// sends to this chain (see remoteDestTokenBytes).
 			migratedDestTokenBytes, err := remoteDestTokenBytes(adapter, fullTokenRef)
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("failed to convert token ref to dest bytes for reverse propagation on chain selector %d: %w", selector, err)
@@ -602,9 +598,7 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 					RemoteChains: map[uint64]RemoteChainConfig[[]byte, string]{
 						selector: {
 							// The remote TOKEN is left-padded to 32 bytes to match the forward-path convention (see
-							// convertRemoteChainConfig) and carries the migrating chain's DESTINATION-side encoding
-							// (remoteDestTokenBytes) — the peer stores it as its remote token for sends back to this
-							// chain. However, The remote POOL is intentionally NOT padded here.
+							// convertRemoteChainConfig and remoteDestTokenBytes). However, The remote POOL is intentionally NOT padded here.
 							// Each counterpart adapter normalizes the RemotePool to its own expected on-chain form.
 							// For example, the EVM code left-pads pool addresses to 32-bytes for `addRemotePool( )`
 							// whereas Solana passes raw 20-byte EVM addresses to `AppendRemotePoolAddresses( )`. As
@@ -890,11 +884,9 @@ func ApplyTokenTransferFeeConfigOnFeeQuoter(
 	return result.Output.BatchOps, result.ExecutionReports, nil
 }
 
-// remoteDestTokenBytes resolves the bytes a local pool stores as its remote
-// token for sends to the remote family: the destination-side encoding when
-// the remote adapter implements DestTokenBytesProvider (e.g. Stellar strkeys
-// under CCIP receiver Option B), else AddressRefToBytes. The remote POOL slot
-// is unaffected — pool entries keep AddressRefToBytes (raw/native ids).
+// remoteDestTokenBytes returns the bytes a local pool stores as its remote
+// token: DestTokenRefToBytes when the remote adapter provides one, else
+// AddressRefToBytes. Remote POOL entries always use AddressRefToBytes.
 func remoteDestTokenBytes(adapter TokenAdapter, ref datastore.AddressRef) ([]byte, error) {
 	if p, ok := adapter.(DestTokenBytesProvider); ok {
 		return p.DestTokenRefToBytes(ref)
@@ -972,9 +964,8 @@ func convertRemoteChainConfig(
 		default:
 			return outCfg, fmt.Errorf("failed to derive remote token address and no remote token ref provided for remote chain selector %d: %w", remoteChainSelector, deriveErr)
 		}
-		// The derivation APIs below operate on the remote family's NATIVE token
-		// bytes (e.g. Solana PublicKeyFromBytes / PDA seeds); only the stored
-		// RemoteToken field carries the destination-side form.
+		// The derivation APIs operate on the remote family's native token
+		// bytes; only the stored RemoteToken field uses the dest form.
 		nativeRemoteToken, err := remoteAdapter.AddressRefToBytes(resolvedTokenRef)
 		if err != nil {
 			return outCfg, fmt.Errorf("failed to convert remote token to native bytes for remote chain selector %d: %w", remoteChainSelector, err)
