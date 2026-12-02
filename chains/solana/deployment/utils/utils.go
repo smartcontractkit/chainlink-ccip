@@ -10,7 +10,7 @@ import (
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/token"
 	solrpc "github.com/gagliardetto/solana-go/rpc"
-	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/latest/ccip_offramp"
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/ccip_offramp"
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/utils/common"
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/utils/state"
 	soltokens "github.com/smartcontractkit/chainlink-ccip/chains/solana/utils/tokens"
@@ -56,7 +56,7 @@ func GetSolProgramData(client *solrpc.Client, programID solana.PublicKey) (struc
 		Address  solana.PublicKey
 	}
 	data, err := client.GetAccountInfoWithOpts(context.Background(), programID, &solrpc.GetAccountInfoOpts{
-		Commitment: solrpc.CommitmentConfirmed,
+		Commitment: solrpc.CommitmentFinalized,
 	})
 	if err != nil {
 		return programData, fmt.Errorf("failed to deploy program: %w", err)

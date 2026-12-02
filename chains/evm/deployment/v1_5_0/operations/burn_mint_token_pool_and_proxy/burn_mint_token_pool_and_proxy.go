@@ -3,8 +3,6 @@
 package burn_mint_token_pool_and_proxy
 
 import (
-	"math/big"
-
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -59,54 +57,6 @@ func (c *BurnMintTokenPoolAndProxyContract) Owner(opts *bind.CallOpts) (common.A
 	return *abi.ConvertType(out[0], new(common.Address)).(*common.Address), nil
 }
 
-func (c *BurnMintTokenPoolAndProxyContract) GetRemotePool(opts *bind.CallOpts, args uint64) ([]byte, error) {
-	var out []any
-	err := c.contract.Call(opts, &out, "getRemotePool", args)
-	if err != nil {
-		var zero []byte
-		return zero, err
-	}
-	return *abi.ConvertType(out[0], new([]byte)).(*[]byte), nil
-}
-
-func (c *BurnMintTokenPoolAndProxyContract) GetCurrentInboundRateLimiterState(opts *bind.CallOpts, args uint64) (TokenBucket, error) {
-	var out []any
-	err := c.contract.Call(opts, &out, "getCurrentInboundRateLimiterState", args)
-	if err != nil {
-		var zero TokenBucket
-		return zero, err
-	}
-	return *abi.ConvertType(out[0], new(TokenBucket)).(*TokenBucket), nil
-}
-
-func (c *BurnMintTokenPoolAndProxyContract) GetCurrentOutboundRateLimiterState(opts *bind.CallOpts, args uint64) (TokenBucket, error) {
-	var out []any
-	err := c.contract.Call(opts, &out, "getCurrentOutboundRateLimiterState", args)
-	if err != nil {
-		var zero TokenBucket
-		return zero, err
-	}
-	return *abi.ConvertType(out[0], new(TokenBucket)).(*TokenBucket), nil
-}
-
-func (c *BurnMintTokenPoolAndProxyContract) GetPreviousPool(opts *bind.CallOpts) (common.Address, error) {
-	var out []any
-	err := c.contract.Call(opts, &out, "getPreviousPool")
-	if err != nil {
-		var zero common.Address
-		return zero, err
-	}
-	return *abi.ConvertType(out[0], new(common.Address)).(*common.Address), nil
-}
-
-type TokenBucket struct {
-	Tokens      *big.Int
-	LastUpdated uint32
-	IsEnabled   bool
-	Capacity    *big.Int
-	Rate        *big.Int
-}
-
 type ConstructorArgs struct {
 	Token     common.Address
 	Allowlist []common.Address
@@ -128,48 +78,4 @@ var Deploy = contract.NewDeploy(contract.DeployParams[ConstructorArgs]{
 		},
 	},
 	Validate: func(ConstructorArgs) error { return nil },
-})
-
-var GetRemotePool = contract.NewRead(contract.ReadParams[uint64, []byte, *BurnMintTokenPoolAndProxyContract]{
-	Name:         "burn-mint-token-pool-and-proxy:get-remote-pool",
-	Version:      Version,
-	Description:  "Calls getRemotePool on the contract",
-	ContractType: ContractType,
-	NewContract:  NewBurnMintTokenPoolAndProxyContract,
-	CallContract: func(c *BurnMintTokenPoolAndProxyContract, opts *bind.CallOpts, args uint64) ([]byte, error) {
-		return c.GetRemotePool(opts, args)
-	},
-})
-
-var GetCurrentInboundRateLimiterState = contract.NewRead(contract.ReadParams[uint64, TokenBucket, *BurnMintTokenPoolAndProxyContract]{
-	Name:         "burn-mint-token-pool-and-proxy:get-current-inbound-rate-limiter-state",
-	Version:      Version,
-	Description:  "Calls getCurrentInboundRateLimiterState on the contract",
-	ContractType: ContractType,
-	NewContract:  NewBurnMintTokenPoolAndProxyContract,
-	CallContract: func(c *BurnMintTokenPoolAndProxyContract, opts *bind.CallOpts, args uint64) (TokenBucket, error) {
-		return c.GetCurrentInboundRateLimiterState(opts, args)
-	},
-})
-
-var GetCurrentOutboundRateLimiterState = contract.NewRead(contract.ReadParams[uint64, TokenBucket, *BurnMintTokenPoolAndProxyContract]{
-	Name:         "burn-mint-token-pool-and-proxy:get-current-outbound-rate-limiter-state",
-	Version:      Version,
-	Description:  "Calls getCurrentOutboundRateLimiterState on the contract",
-	ContractType: ContractType,
-	NewContract:  NewBurnMintTokenPoolAndProxyContract,
-	CallContract: func(c *BurnMintTokenPoolAndProxyContract, opts *bind.CallOpts, args uint64) (TokenBucket, error) {
-		return c.GetCurrentOutboundRateLimiterState(opts, args)
-	},
-})
-
-var GetPreviousPool = contract.NewRead(contract.ReadParams[struct{}, common.Address, *BurnMintTokenPoolAndProxyContract]{
-	Name:         "burn-mint-token-pool-and-proxy:get-previous-pool",
-	Version:      Version,
-	Description:  "Calls getPreviousPool on the contract",
-	ContractType: ContractType,
-	NewContract:  NewBurnMintTokenPoolAndProxyContract,
-	CallContract: func(c *BurnMintTokenPoolAndProxyContract, opts *bind.CallOpts, args struct{}) (common.Address, error) {
-		return c.GetPreviousPool(opts)
-	},
 })

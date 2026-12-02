@@ -3,12 +3,13 @@ package tokens
 import (
 	"errors"
 	"fmt"
-	"math/big"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/smartcontractkit/chainlink-deployments-framework/chain/evm"
 	"github.com/smartcontractkit/chainlink-deployments-framework/datastore"
+
+	cciputils "github.com/smartcontractkit/chainlink-ccip/deployment/utils"
 )
 
 type ConstructorArgs struct {
@@ -20,6 +21,8 @@ type ConstructorArgs struct {
 	RMNProxy common.Address
 	// Router is the router contract.
 	Router common.Address
+	// BurnAddress is the burn address for BurnToAddressMintTokenPool. Optional for other pool types.
+	BurnAddress common.Address
 }
 
 // AdvancedPoolHooksConfig contains optional configuration for AdvancedPoolHooks.
@@ -53,8 +56,6 @@ type DeployTokenPoolInput struct {
 	// RateLimitAdmin is an additional address allowed to set rate limiters.
 	// If left empty, setRateLimitAdmin will not be attempted.
 	RateLimitAdmin common.Address
-	// ThresholdAmountForAdditionalCCVs is the transfer amount above which additional CCVs are required.
-	ThresholdAmountForAdditionalCCVs *big.Int
 	// FeeAdmin is an additional address (besides the pool owner) allowed to call
 	// withdrawFeeTokens on the pool.
 	FeeAdmin common.Address
@@ -117,10 +118,14 @@ func (c DeployTokenPoolInput) Validate(chain evm.Chain) error {
 	if c.ConstructorArgs.Router == (common.Address{}) {
 		return errors.New("router address must be defined")
 	}
-	if c.ThresholdAmountForAdditionalCCVs == nil {
-		return errors.New("threshold amount for additional ccvs must be defined")
-	}
 	// Fee aggregator can be zero address; it's optional
+
+	// Validate BurnAddress for BurnToAddressMintTokenPool
+	if c.TokenPoolType == datastore.ContractType(cciputils.BurnToAddressMintTokenPool) {
+		if c.ConstructorArgs.BurnAddress == (common.Address{}) {
+			return errors.New("burn address must be defined for BurnToAddressMintTokenPool")
+		}
+	}
 
 	return nil
 }

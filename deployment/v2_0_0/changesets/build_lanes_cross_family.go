@@ -1,11 +1,13 @@
 package changesets
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
 	"strconv"
 
+	chainsel "github.com/smartcontractkit/chain-selectors"
 	cldf_chain "github.com/smartcontractkit/chainlink-deployments-framework/chain"
 
 	"github.com/smartcontractkit/chainlink-ccip/deployment/finality"
@@ -43,17 +45,63 @@ type CrossFamilyLanePair struct {
 //  1. YAML ChainOverrides on CrossFamilyLanePair (per-lane user input)
 //  2. Chain-family adapter defaults (applied inside ConfigureChainsForLanesFromTopology)
 type BuildLanesCrossFamilyConfig struct {
-	Lanes      []CrossFamilyLanePair `json:"lanes" yaml:"lanes"`
-	MCMS       mcms.Input            `json:"mcms" yaml:"mcms"`
-	TestRouter *bool                 `json:"testRouter,omitempty" yaml:"testRouter,omitempty"`
+	Lanes []CrossFamilyLanePair `json:"lanes" yaml:"lanes"`
+	MCMS  mcms.Input            `json:"mcms" yaml:"mcms"`
+	// TestRouter wires the lanes' EVM ends to the TestRouter instead of the production Router. It
+	// applies to the whole run rather than per lane, because each chain's lanes are all configured
+	// against the one router resolved for that chain. Solana ends are staged per lane through
+	// PartialRemoteChainConfig.TestSenders instead.
+	TestRouter *bool `json:"testRouter,omitempty" yaml:"testRouter,omitempty"`
 	// AllowOnrampOverride permits replacing an existing OnRamp mapping in the production Router
 	// with a different OnRamp address. This should only be used for v2 migrations.
 	AllowOnrampOverride bool `json:"allowOnrampOverride,omitempty" yaml:"allowOnrampOverride,omitempty"`
+	// AllowLoweringBaseExecutionGasCost permits writing a baseExecutionGasCost below the
+	// value already on chain. Set it only to deliberately reduce a destination's gas
+	// allocation; leaving it unset stops a lane re-run from resetting a hand-raised value
+	// back to the family default.
+	AllowLoweringBaseExecutionGasCost bool `json:"allowLoweringBaseExecutionGasCost,omitempty" yaml:"allowLoweringBaseExecutionGasCost,omitempty"`
+	// AllowDowngrade permits reconfiguring a lane to a lower version than the one currently
+	// on chain. Off by default: a payload still pinned to an older version cannot silently
+	// downgrade a lane that has already been migrated to a newer one.
+	AllowDowngrade bool `json:"allowDowngrade,omitempty" yaml:"allowDowngrade,omitempty"`
 }
 
 // UseTestRouter reports whether the test router should be used instead of the production router.
 func (c BuildLanesCrossFamilyConfig) UseTestRouter() bool {
 	return c.TestRouter != nil && *c.TestRouter
+}
+
+// ValidateTestSendersChain checks that a chain can be staged through test senders, which only
+// Solana chains are.
+func ValidateTestSendersChain(chainSelector uint64) error {
+	family, err := chainsel.GetSelectorFamily(chainSelector)
+	if err != nil {
+		return fmt.Errorf("failed to get family of chain %d: %w", chainSelector, err)
+	}
+	if family != chainsel.FamilySolana {
+		return fmt.Errorf("testSenders are set on %s chain %d, but only Solana chains are staged through them (EVM chains use testRouter)", family, chainSelector)
+	}
+	return nil
+}
+
+// validateTestSenders checks that test senders are only set on the Solana end of a lane, the only
+// family staged through them. EVM chains are staged through TestRouter instead.
+func (c BuildLanesCrossFamilyConfig) validateTestSenders() error {
+	for _, lane := range c.Lanes {
+		ends := []struct {
+			chain     uint64
+			overrides *ChainOverrides
+		}{{lane.ChainA, lane.ChainAOverrides}, {lane.ChainB, lane.ChainBOverrides}}
+		for _, end := range ends {
+			if end.overrides == nil || len(end.overrides.RemoteChainCfg.TestSenders) == 0 {
+				continue
+			}
+			if err := ValidateTestSendersChain(end.chain); err != nil {
+				return fmt.Errorf("lane %d<->%d: %w", lane.ChainA, lane.ChainB, err)
+			}
+		}
+	}
+	return nil
 }
 
 // ConfigureChainsForLanesFromTopologyConfig configures CCIP 2.0 lanes from topology plus
@@ -64,10 +112,22 @@ type ConfigureChainsForLanesFromTopologyConfig struct {
 	BuildLanesCrossFamilyConfig
 }
 
+var (
+	// ErrChainMissingFromCommittees means a lane chain has no chain_configs entry in
+	// any committee.
+	ErrChainMissingFromCommittees = errors.New("chain missing from all committee chain_configs")
+	// ErrChainsShareNoCommittee means both lane chains are configured, but never in
+	// the same committee.
+	ErrChainsShareNoCommittee = errors.New("lane chains share no committee")
+)
+
 // committeeQualifiersForLaneLeg returns the committee qualifiers that apply to the leg
 // from local → remote. A committee applies only if both the local and remote chain
 // selectors appear in its ChainConfigs — meaning the committee is configured for both
 // sides of the lane. When committees is nil, the single default qualifier is returned.
+//
+// A leg with no applicable committee is an error: the lane would still be wired end to
+// end while carrying traffic no committee can verify.
 func committeeQualifiersForLaneLeg(local, remote uint64, committees map[string]offchain.CommitteeConfig) ([]string, error) {
 	if committees == nil {
 		return []string{defaultQualifier}, nil
@@ -75,13 +135,28 @@ func committeeQualifiersForLaneLeg(local, remote uint64, committees map[string]o
 	localKey := strconv.FormatUint(local, 10)
 	remoteKey := strconv.FormatUint(remote, 10)
 	qualifiers := make([]string, 0, len(committees))
+	var anyHasLocal, anyHasRemote bool
 	for q, committee := range committees {
 		_, hasLocal := committee.ChainConfigs[localKey]
 		_, hasRemote := committee.ChainConfigs[remoteKey]
+		anyHasLocal = anyHasLocal || hasLocal
+		anyHasRemote = anyHasRemote || hasRemote
 		if hasLocal && hasRemote {
 			qualifiers = append(qualifiers, q)
 		}
 	}
+
+	switch {
+	case !anyHasLocal && !anyHasRemote:
+		return nil, fmt.Errorf("chains %d, %d: %w", local, remote, ErrChainMissingFromCommittees)
+	case !anyHasLocal:
+		return nil, fmt.Errorf("chain %d: %w", local, ErrChainMissingFromCommittees)
+	case !anyHasRemote:
+		return nil, fmt.Errorf("chain %d: %w", remote, ErrChainMissingFromCommittees)
+	case len(qualifiers) == 0:
+		return nil, fmt.Errorf("chains %d, %d: %w", local, remote, ErrChainsShareNoCommittee)
+	}
+
 	sort.Strings(qualifiers)
 	return qualifiers, nil
 }
@@ -234,6 +309,9 @@ func mergePartialRemoteInput(base, overlay PartialRemoteChainConfig) PartialRemo
 	}
 	if overlay.BaseExecutionGasCost != nil {
 		base.BaseExecutionGasCost = overlay.BaseExecutionGasCost
+	}
+	if overlay.TestSenders != nil {
+		base.TestSenders = overlay.TestSenders
 	}
 	base.FeeQuoterDestChainConfig = mergeFeeQuoterDestChainConfig(base.FeeQuoterDestChainConfig, overlay.FeeQuoterDestChainConfig)
 	base.ExecutorDestChainConfig = utils.CoalescePtr(overlay.ExecutorDestChainConfig, base.ExecutorDestChainConfig)

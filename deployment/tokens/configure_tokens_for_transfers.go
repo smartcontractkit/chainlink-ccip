@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	chain_selectors "github.com/smartcontractkit/chain-selectors"
+	cldf_chain "github.com/smartcontractkit/chainlink-deployments-framework/chain"
 	"github.com/smartcontractkit/chainlink-deployments-framework/datastore"
 	cldf "github.com/smartcontractkit/chainlink-deployments-framework/deployment"
 	cldf_ops "github.com/smartcontractkit/chainlink-deployments-framework/operations"
@@ -102,6 +103,13 @@ type TokenTransferConfig struct {
 	// AlreadyRegistered at execution time and, because MCMS ops must run in per-chain nonce
 	// order, block every later operation for that chain.
 	SkipTokenAdminRegistrySetup bool `yaml:"skipTokenAdminRegistrySetup" json:"skipTokenAdminRegistrySetup"`
+	// SkipIfMissingPermissions enables one-sided configuration when a pool touched by this config is
+	// owned by a third party (neither the MCMS timelock nor the chain deployer). When true, such a pool
+	// has all of its writes skipped with a warning instead of failing the changeset. This applies to the
+	// target pool on this chain and to each counterpart pool reverse-propagated into by autoMigrateRemoteChains.
+	// Failing to read a pool's owner is always fatal. Adapters that do not implement
+	// TokenPoolOwnershipChecker are configured as if this flag were unset.
+	SkipIfMissingPermissions bool `yaml:"skipIfMissingPermissions" json:"skipIfMissingPermissions"`
 }
 
 // ConfigureTokensForTransfersConfig is the configuration for the ConfigureTokensForTransfers changeset.
@@ -182,6 +190,13 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("failed to resolve adapter and refs for chain selector %d: %w", selector, err)
 		}
+		skipExternallyOwned, err := poolIsExternallyOwned(e, adapter, selector, tokenPool, fullTokenRef, token.SkipIfMissingPermissions)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if skipExternallyOwned {
+			continue
+		}
 
 		remoteChains := make(map[uint64]RemoteChainConfig[[]byte, string], len(token.RemoteChains))
 		for remoteChainSelector, inCfg := range token.RemoteChains {
@@ -235,6 +250,7 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 				allRemoteSelectors    []uint64
 				activePoolRef         datastore.AddressRef
 				localDecimals         uint8
+				localTokenBytes       []byte
 			)
 			if len(activePool) > 0 {
 				targetPoolBytes, err := adapter.AddressRefToBytes(tokenPool)
@@ -273,15 +289,15 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 										activePoolRef.Version, selector,
 									)
 								}
-								tokenBytes, err := legacyAdapter.AddressRefToBytes(fullTokenRef)
+								localTokenBytes, err = legacyAdapter.AddressRefToBytes(fullTokenRef)
 								if err != nil {
 									return nil, nil, nil, fmt.Errorf("failed to convert token ref to bytes on chain selector %d: %w", selector, err)
 								}
-								localDecimals, err = legacyAdapter.DeriveTokenDecimals(e, selector, activePoolRef, tokenBytes)
+								localDecimals, err = legacyAdapter.DeriveTokenDecimals(e, selector, activePoolRef, localTokenBytes)
 								if err != nil {
 									return nil, nil, nil, fmt.Errorf("failed to derive local token decimals on chain selector %d: %w", selector, err)
 								}
-								if supported, err := legacyPoolMigrator.GetSupportedChains(e, selector, activePool); err != nil {
+								if supported, err := legacyPoolMigrator.GetSupportedChains(e, selector, activePool, localTokenBytes); err != nil {
 									return nil, nil, nil, fmt.Errorf("failed to get supported remote chains for token pool on chain selector %d: %w", selector, err)
 								} else {
 									allRemoteSelectors = supported
@@ -300,6 +316,14 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 				}
 			}
 			for _, remoteSelector := range allRemoteSelectors {
+				isDeprecated, err := chain_selectors.IsDeprecated(remoteSelector)
+				if err != nil {
+					return nil, nil, nil, fmt.Errorf("failed to check if remote chain selector %d is deprecated: %w", remoteSelector, err)
+				}
+				if isDeprecated {
+					e.Logger.Infof("skipping deprecated remote chain selector %d", remoteSelector)
+					continue
+				}
 				remoteFamily, err := chain_selectors.GetSelectorFamily(remoteSelector)
 				if err != nil {
 					return nil, nil, nil, fmt.Errorf("failed to get chain family for remote chain selector %d: %w", remoteSelector, err)
@@ -308,7 +332,7 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 				if !ok {
 					return nil, nil, nil, fmt.Errorf("no address normalizer found for chain family %s of remote chain selector %d", remoteFamily, remoteSelector)
 				}
-				remoteTokenBytes, err := legacyPoolMigrator.GetRemoteToken(e, selector, activePool, remoteSelector)
+				remoteTokenBytes, err := legacyPoolMigrator.GetRemoteToken(e, selector, activePool, localTokenBytes, remoteSelector)
 				if err != nil {
 					return nil, nil, nil, fmt.Errorf("failed to get remote token for remote chain selector %d: %w", remoteSelector, err)
 				}
@@ -344,7 +368,14 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 				if err != nil {
 					return nil, nil, nil, fmt.Errorf("failed to resolve adapter and refs for remote chain selector %d: %w", remoteSelector, err)
 				}
-				remotePools, err := legacyPoolMigrator.GetRemotePools(e, selector, activePool, remoteSelector)
+				// remotePoolBytes is the pool's datastore address (e.g. the Solana pool program), which is needed to resolve
+				// the refs above. The local pool must instead store the pool's counterpart form (e.g. the Solana pool config
+				// PDA), so we derive it here to mirror convertRemoteChainConfig.
+				remotePoolBytes, err = remoteAdapter.DeriveTokenPoolCounterpart(e, remoteSelector, remotePoolBytes, remoteTokenBytes)
+				if err != nil {
+					return nil, nil, nil, fmt.Errorf("failed to derive remote pool counterpart for remote chain selector %d: %w", remoteSelector, err)
+				}
+				remotePools, err := legacyPoolMigrator.GetRemotePools(e, selector, activePool, localTokenBytes, remoteSelector)
 				if err != nil {
 					return nil, nil, nil, fmt.Errorf("failed to get remote pools for remote chain selector %d: %w", remoteSelector, err)
 				}
@@ -391,6 +422,7 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 				rc.MigrationMetadata = MigrationMetadata{
 					LegacyPoolVersion:            activePoolRef.Version,
 					LegacyPoolType:               activePoolRef.Type.String(),
+					LegacyPoolAddress:            activePool,
 					LegacyRemotePools:            remotePools,
 					LegacyTokenTransferFeeConfig: legacyFC,
 					LegacyRateLimits:             legacyRL,
@@ -483,10 +515,17 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 				return nil, nil, nil, fmt.Errorf("failed to convert token ref to bytes for reverse propagation on chain selector %d: %w", selector, err)
 			}
 
-			migratedPoolBytes, err := adapter.AddressRefToBytes(tokenPool)
+			// Counterparts must store the new pool in its counterpart form (e.g. the Solana pool config PDA as
+			// opposed to the pool program), mirroring convertRemoteChainConfig.
+			newPoolBytes, err := adapter.AddressRefToBytes(tokenPool)
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("failed to convert new pool ref to bytes for reverse propagation on chain selector %d: %w", selector, err)
 			}
+			migratedPoolBytes, err := adapter.DeriveTokenPoolCounterpart(e, selector, newPoolBytes, migratedTokenBytes)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("failed to derive new pool counterpart for reverse propagation on chain selector %d: %w", selector, err)
+			}
+
 			for _, ru := range discoveredRemotes {
 				// After a pool is migrated, we need to tell every connected chain about the new pool so that the
 				// web stays reachable in both directions. One edge case to consider - suppose we have a web with
@@ -500,15 +539,35 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 				// it is being migrated to in this changeset. If they differ, or it has no current pool then it's
 				// getting a new pool and we leave it alone. If they are the same, then it keeps its current pool
 				// and should be told about the new pool.
-				if _, alsoMigrating := cfg[ru.remoteSelector]; alsoMigrating {
+				if peerCfg, alsoMigrating := cfg[ru.remoteSelector]; alsoMigrating {
 					targetBytes, err := ru.remoteNormalizer.StringToBytes(ru.remotePoolRef.Address)
 					if err != nil {
 						return nil, nil, nil, fmt.Errorf("failed to convert remote pool ref to bytes for chain selector %d: %w", ru.remoteSelector, err)
 					}
+
+					// A peer that's being replaced this batch gets a brand-new pool that isn't live yet so reverse
+					// propagation into it would prematurely activate it and break its own migration - instead, its
+					// forward config wires the web instead.
 					activeBytes := activePoolsSnapshot[ru.remoteSelector]
 					if len(activeBytes) == 0 || !bytes.Equal(activeBytes, targetBytes) {
 						continue
 					}
+
+					// If the peer is configured to connect to the migrating chain (selector), then its own forward
+					// config in this batch already adds this migration's pool as an additional remote, so reverse-
+					// propagation would add it a second time and revert with PoolAlreadyAdded. For these cases, we
+					// need to skip reverse propagation into that peer.
+					_, peerConnectsToMigratingChain := peerCfg.RemoteChains[selector]
+					if peerConnectsToMigratingChain {
+						continue
+					}
+				}
+				skipExternallyOwned, err := poolIsExternallyOwned(e, ru.remoteAdapter, ru.remoteSelector, ru.remotePoolRef, ru.remoteTokenRef, token.SkipIfMissingPermissions)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				if skipExternallyOwned {
+					continue
 				}
 				reverseInput := ConfigureTokenForTransfersInput{
 					// Reverse propagation only *ADDS* this migration's new pool as an additional remote to an
@@ -555,6 +614,27 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 	}
 
 	return batchOps, reports, ds, nil
+}
+
+// poolIsExternallyOwned reports whether the pool should be skipped because SkipIfMissingPermissions is
+// enabled and the pool is owned by a third party. It returns false when the flag is off or the adapter
+// does not implement TokenPoolOwnershipChecker. A failure to read the owner is returned as an error.
+func poolIsExternallyOwned(e cldf.Environment, adapter TokenAdapter, chainSelector uint64, poolRef, tokenRef datastore.AddressRef, skipIfMissingPermissions bool) (bool, error) {
+	if !skipIfMissingPermissions {
+		return false, nil
+	}
+	ownershipChecker, ok := adapter.(TokenPoolOwnershipChecker)
+	if !ok {
+		return false, nil
+	}
+	externallyOwned, err := ownershipChecker.IsPoolExternallyOwned(e, chainSelector, poolRef, tokenRef)
+	if err != nil {
+		return false, fmt.Errorf("failed to check ownership of pool (%s) on chain selector %d: %w", datastore_utils.SprintRef(poolRef), chainSelector, err)
+	}
+	if externallyOwned {
+		e.Logger.Warnf("Pool (%s) on chain selector %d is externally owned; skipping its configuration (skipIfMissingPermissions enabled).", datastore_utils.SprintRef(poolRef), chainSelector)
+	}
+	return externallyOwned, nil
 }
 
 // snapshotActivePools reads each chain's active pool from its TokenAdminRegistry. This must run before
@@ -606,29 +686,48 @@ func applyTokenTransferFeeConfig(
 		return nil, nil, fmt.Errorf("token pool version is required to apply token transfer fee config for chain selector %d and remote chain selector %d", src, dst)
 	}
 
-	// NOTE: fee configs are applied differently based on the pool version:
-	//   Pre-V2 pools: apply the fee config on the fee quoter / onRamp (legacy lane).
-	//   On V2+ pools: apply the fee config on the token pool via TokenFeeAdapter.
-	if fullSrcPoolRef.Version.LessThan(utils.Version_2_0_0) {
-		return applyTokenTransferFeeConfigOnFeeQuoter(e, src, dst, fullSrcTokenRef, srcToDstFeeCfg)
+	// NOTE: fees can be configured on either the pool or fee quoter. If a v1.6 OnRamp
+	// is being used, then the FeeQuoter has precedence and the pool fees are ignored.
+	// If a v2.0 OnRamp is being used, then the pool fees have precedence, and if they
+	// are disabled, then the FeeQuoter fees are used as a fallback.
+	var batches []mcms_types.BatchOperation
+	var reports []cldf_ops.Report[any, any]
+	if fqBatches, fqReports, err := ApplyTokenTransferFeeConfigOnFeeQuoter(e.OperationsBundle, e.BlockChains, e.DataStore, src, dst, fullSrcTokenRef, srcToDstFeeCfg); err != nil {
+		return nil, nil, fmt.Errorf("failed to apply token transfer fee config on fee quoter for chain selector %d and remote chain selector %d: %w", src, dst, err)
 	} else {
-		return applyTokenTransferFeeConfigOnTokenPool(e, src, dst, fullSrcPoolRef, srcToDstFeeCfg)
+		batches = append(batches, fqBatches...)
+		reports = append(reports, fqReports...)
 	}
+
+	if fullSrcPoolRef.Version.GreaterThanEqual(utils.Version_2_0_0) {
+		if poolBatches, poolReports, err := applyTokenTransferFeeConfigOnTokenPool(e, src, dst, fullSrcPoolRef, fullSrcTokenRef, srcToDstFeeCfg); err != nil {
+			return nil, nil, fmt.Errorf("failed to apply token transfer fee config on token pool for chain selector %d and remote chain selector %d: %w", src, dst, err)
+		} else {
+			batches = append(batches, poolBatches...)
+			reports = append(reports, poolReports...)
+		}
+	}
+
+	return batches, reports, nil
 }
 
 func applyTokenTransferFeeConfigOnTokenPool(
 	e cldf.Environment,
 	src, dst uint64,
 	fullSrcPoolRef datastore.AddressRef,
+	fullSrcTokenRef datastore.AddressRef,
 	partial PartialTokenTransferFeeConfig,
 ) ([]mcms_types.BatchOperation, []cldf_ops.Report[any, any], error) {
 	feeAdapter, err := ResolveTokenFeeAdapter(e, src, fullSrcPoolRef)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to resolve token fee adapter for chain selector %d and token pool address %s: %w", src, fullSrcPoolRef.Address, err)
 	}
-	poolAddress := fullSrcPoolRef.Address
-	if poolAddress == "" {
+	if fullSrcPoolRef.Address == "" {
 		return nil, nil, fmt.Errorf("token pool address is required to apply token transfer fee config for chain selector %d and remote chain selector %d", src, dst)
+	}
+	poolAddress, err := TokenPoolCounterpartAddress(e, src, fullSrcPoolRef, fullSrcTokenRef)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to derive token pool address for chain selector %d and remote chain selector %d: %w", src, dst, err)
 	}
 
 	onChainConfig, err := feeAdapter.GetOnchainTokenTransferFeeConfig(e, poolAddress, src, dst)
@@ -680,13 +779,18 @@ func applyTokenTransferFeeConfigOnTokenPool(
 	return result.Output.BatchOps, result.ExecutionReports, nil
 }
 
-func applyTokenTransferFeeConfigOnFeeQuoter(
-	e cldf.Environment,
+// ApplyTokenTransferFeeConfigOnFeeQuoter resolves and applies a token transfer fee configuration
+// for a src→dst lane on the chain's FeeQuoter. It takes the bundle/blockchains/datastore directly
+// so versioned sequences can call it without constructing a deployment.Environment.
+func ApplyTokenTransferFeeConfigOnFeeQuoter(
+	b cldf_ops.Bundle,
+	chains cldf_chain.BlockChains,
+	ds datastore.DataStore,
 	src, dst uint64,
 	fullSrcTokenRef datastore.AddressRef,
 	partial PartialTokenTransferFeeConfig,
 ) ([]mcms_types.BatchOperation, []cldf_ops.Report[any, any], error) {
-	feeAdapter, fqRef, err := fees.ResolveFeeAdapter(e.OperationsBundle, e.BlockChains, e.DataStore, src, dst)
+	onRampAdapter, _, feeAdapter, fqRef, err := fees.ResolveOnRampAndFeeQuoter(b, chains, ds, src, dst)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to resolve fee adapter for chain selector %d and remote chain selector %d: %w", src, dst, err)
 	}
@@ -702,14 +806,14 @@ func applyTokenTransferFeeConfigOnFeeQuoter(
 	// at the moment, but realistically speaking this should not an issue
 	// since we've never had the need to modify it after we initially set
 	// it to MaxUint32.
-	onChainConfig, err := feeAdapter.GetOnchainTokenTransferFeeConfig(e.OperationsBundle, e.BlockChains, fqRef, src, dst, fullSrcTokenRef.Address)
+	onChainConfig, err := feeAdapter.GetOnchainTokenTransferFeeConfig(b, chains, fqRef, src, dst, fullSrcTokenRef.Address)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get current on-chain token transfer fee config for chain selector %d and remote chain selector %d: %w", src, dst, err)
 	}
-	defaultConfig := fees.GetDefaultChainAgnosticTokenTransferFeeConfig(
-		src,
-		dst,
-	)
+
+	// The default depends on the OnRamp version, not the FeeQuoter version, so resolve it from the
+	// OnRamp adapter (a 2.0 OnRamp zeroes the FeeQuoter fee; a 1.x OnRamp keeps the 1.x lane default).
+	defaultConfig := onRampAdapter.GetDefaultTokenTransferFeeConfig(src, dst)
 
 	// Resolution strategy:
 	// (1) If on-chain config is enabled, merge it with the user's provided config (giving precedence to user's config)
@@ -736,19 +840,19 @@ func applyTokenTransferFeeConfigOnFeeQuoter(
 	}
 
 	if !requestedConfig.IsEnabled && !onChainConfig.IsEnabled {
-		e.Logger.Infof("Skipping token transfer fee config for chain selector %d and remote chain selector %d since legacy lane fee config is already disabled", src, dst)
+		b.Logger.Infof("Skipping token transfer fee config for chain selector %d and remote chain selector %d since legacy lane fee config is already disabled", src, dst)
 		return nil, nil, nil
 	}
 
 	if requestedConfig == onChainConfig {
-		e.Logger.Infof("Skipping token transfer fee config for chain selector %d and remote chain selector %d since the desired config is the same as the current on-chain config", src, dst)
+		b.Logger.Infof("Skipping token transfer fee config for chain selector %d and remote chain selector %d since the desired config is the same as the current on-chain config", src, dst)
 		return nil, nil, nil
 	}
 
 	result, err := cldf_ops.ExecuteSequence(
-		e.OperationsBundle,
-		feeAdapter.SetTokenTransferFee(e.DataStore, fqRef),
-		e.BlockChains,
+		b,
+		feeAdapter.SetTokenTransferFee(ds, fqRef),
+		chains,
 		fees.SetTokenTransferFeeSequenceInput{
 			Selector: src,
 			Settings: map[uint64]map[string]*fees.TokenTransferFeeArgs{
@@ -904,6 +1008,11 @@ func convertRemoteChainConfig(
 // against rc's YAML input. When YAML specifies tokenTransferFeeConfig, fields merge with legacy;
 // when YAML omits fees, legacy is imported when enabled. Returns nil when legacy is disabled and
 // YAML omits fees. Partial YAML without isEnabled is rejected.
+//
+// On CCIP 2.0 lanes the OnRamp charges a flat token network fee on top of any V2 pool fee. The legacy
+// FeeQuoter/OnRamp token fee already includes the old lane default, which is what the 2.0 OnRamp's
+// token network fee was seeded from, so we subtract it before importing the legacy fee onto the pool
+// (clamped at zero). Without this the same fee is charged twice.
 func LegacyFeesForAutoMigrate[R any, CCV any](
 	e cldf.Environment,
 	localSelector uint64,
@@ -918,7 +1027,7 @@ func LegacyFeesForAutoMigrate[R any, CCV any](
 		}
 	}
 
-	feeAdapter, fqRef, err := fees.ResolveFeeAdapter(e.OperationsBundle, e.BlockChains, e.DataStore, localSelector, remoteSelector)
+	onRampAdapter, onRampRef, feeAdapter, fqRef, err := fees.ResolveOnRampAndFeeQuoter(e.OperationsBundle, e.BlockChains, e.DataStore, localSelector, remoteSelector)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"failed to resolve fee adapter for chain selector %d and remote chain selector %d: %w",
@@ -934,10 +1043,53 @@ func LegacyFeesForAutoMigrate[R any, CCV any](
 		)
 	}
 
+	// On 2.0 lanes the OnRamp token network fee must be subtracted from the legacy fee. This only
+	// matters when there is a legacy fee to import and the lane's OnRamp is actually 2.0: a 1.x OnRamp
+	// charges no token network fee, so its legacy fee is imported as-is. If a 2.0 OnRamp's adapter cannot
+	// read the fee, refuse rather than import the full legacy fee and reintroduce the double charge.
+	var networkFeeUSDCents uint32
+	if legacyTTFC.IsEnabled && onRampRef.Version != nil && onRampRef.Version.GreaterThanEqual(utils.Version_2_0_0) {
+		onRampReader, hasOnRampReader := onRampAdapter.(fees.OnRampDestChainConfigReader)
+		if !hasOnRampReader {
+			return nil, fmt.Errorf(
+				"OnRamp adapter for version %s cannot read the token network fee; refusing to import the legacy fee without subtracting it",
+				onRampRef.Version,
+			)
+		}
+		if onRampCfg, err := onRampReader.GetOnchainOnRampDestChainConfig(e.OperationsBundle, e.BlockChains, onRampRef, localSelector, remoteSelector); err != nil {
+			return nil, fmt.Errorf("failed to read OnRamp dest chain config for chain selector %d and remote chain selector %d: %w", localSelector, remoteSelector, err)
+		} else {
+			networkFeeUSDCents = uint32(onRampCfg.TokenNetworkFeeUSDCents)
+		}
+	}
+
+	// Import the legacy per-token fee minus the OnRamp's token network fee so the total charged stays
+	// equal to the legacy fee. Let L be the legacy per-token fee (`legacyTTFC.MinFeeUSDCents`) and N the
+	// OnRamp token network fee (`networkFeeUSDCents`) — the flat lane fee a 2.0 OnRamp adds on top of the
+	// pool/FeeQuoter fee:
+	//
+	//   - L > N: import L - N, so the total charged is (L - N) + N = L.
+	//   - 0 < L < N: L - N would be negative, and the pool fee cannot be negative, so clamp to 0 and log
+	//     it. The total charged becomes N, which is above the legacy fee.
+	//   - L == 0: import 0 unchanged. The OnRamp still charges N, so the total charged becomes N; that is
+	//     the OnRamp network fee applying on its own, not a clamp of the import, so it is not logged.
+	importedFeeUSDCents := uint32(0)
+	if legacyTTFC.MinFeeUSDCents > 0 {
+		switch {
+		case legacyTTFC.MinFeeUSDCents > networkFeeUSDCents:
+			importedFeeUSDCents = legacyTTFC.MinFeeUSDCents - networkFeeUSDCents
+		case legacyTTFC.MinFeeUSDCents < networkFeeUSDCents:
+			e.Logger.Warnf(
+				"legacy token fee (%d cents) for token %s on %d->%d is below the OnRamp token network fee (%d cents); clamping the imported pool fee to 0",
+				legacyTTFC.MinFeeUSDCents, tokenAddress, localSelector, remoteSelector, networkFeeUSDCents,
+			)
+		}
+	}
+
 	legacy := TokenTransferFeeConfig{
 		DestGasOverhead:               legacyTTFC.DestGasOverhead,
 		DestBytesOverhead:             legacyTTFC.DestBytesOverhead,
-		DefaultFinalityFeeUSDCents:    legacyTTFC.MinFeeUSDCents,
+		DefaultFinalityFeeUSDCents:    importedFeeUSDCents,
 		CustomFinalityFeeUSDCents:     0,
 		DefaultFinalityTransferFeeBps: legacyTTFC.DeciBps,
 		CustomFinalityTransferFeeBps:  0,
@@ -1032,6 +1184,33 @@ func LegacyRateLimitsForAutoMigrate[R any, CCV any](
 	}, nil
 }
 
+// TokenPoolCounterpartAddress returns the address that identifies the pool for this token in the
+// pool's own family, as TokenFeeAdapter expects it. That is the pool address itself on EVM, and the
+// pool config PDA on Solana, where one pool program serves many mints. When the counterpart is the
+// pool itself, poolRef.Address is returned unchanged.
+func TokenPoolCounterpartAddress(e cldf.Environment, sel uint64, poolRef, tokenRef datastore.AddressRef) (string, error) {
+	adapter, _, err := ResolveAdapter(GetTokenAdapterRegistry(), sel, poolRef.Version)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve token adapter: %w", err)
+	}
+	poolBytes, err := adapter.AddressRefToBytes(poolRef)
+	if err != nil {
+		return "", fmt.Errorf("failed to convert token pool ref to bytes: %w", err)
+	}
+	tokenBytes, err := adapter.AddressRefToBytes(tokenRef)
+	if err != nil {
+		return "", fmt.Errorf("failed to convert token ref to bytes: %w", err)
+	}
+	counterpart, err := adapter.DeriveTokenPoolCounterpart(e, sel, poolBytes, tokenBytes)
+	if err != nil {
+		return "", fmt.Errorf("failed to derive token pool counterpart: %w", err)
+	}
+	if bytes.Equal(counterpart, poolBytes) {
+		return poolRef.Address, nil
+	}
+	return deploy.BytesToString(sel, counterpart)
+}
+
 func ResolveTokenFeeAdapter(e cldf.Environment, sel uint64, poolRef datastore.AddressRef) (TokenFeeAdapter, error) {
 	registry := GetTokenAdapterRegistry()
 
@@ -1058,25 +1237,19 @@ func ResolveTokenFeeAdapter(e cldf.Environment, sel uint64, poolRef datastore.Ad
 	return feeAdapter, nil
 }
 
-// GetDefaultChainAgnosticTokenTransferFeeConfig returns sensible default token transfer fee configuration
-// for the given source and destination chain selectors. It may be overridden via the optional overrides
-// argument, allowing the caller to customize specific fields of the returned config.
+// GetDefaultChainAgnosticTokenTransferFeeConfig returns the default token transfer fee configuration
+// for a V2 token pool on the given source and destination chains. On CCIP 2.0 the OnRamp already charges
+// the lane's token network fee (tokenNetworkFeeUSDCents) in addition to any pool fee, so the pool fee
+// defaults to zero to avoid double charging. Only the gas/bytes overheads are populated; callers that
+// need a non-zero pool fee (e.g. an agreed fee share with an asset issuer) must set it explicitly via
+// the optional overrides argument. Unlike the FeeQuoter default, the V2 pool default is lane-independent,
+// so src and dst are accepted for signature parity but not used.
 func GetDefaultChainAgnosticTokenTransferFeeConfig(src uint64, dst uint64, overrides ...func(*TokenTransferFeeConfig)) TokenTransferFeeConfig {
-	var minFeeUSDCents uint32
-	switch {
-	case src == chain_selectors.ETHEREUM_MAINNET.Selector:
-		minFeeUSDCents = 50
-	case dst == chain_selectors.ETHEREUM_MAINNET.Selector:
-		minFeeUSDCents = 150
-	default:
-		minFeeUSDCents = 25
-	}
-
 	cfg := TokenTransferFeeConfig{
 		DefaultFinalityTransferFeeBps: 0,
 		CustomFinalityTransferFeeBps:  0,
-		DefaultFinalityFeeUSDCents:    minFeeUSDCents,
-		CustomFinalityFeeUSDCents:     minFeeUSDCents,
+		DefaultFinalityFeeUSDCents:    0,
+		CustomFinalityFeeUSDCents:     0,
 		DestBytesOverhead:             32,
 		DestGasOverhead:               90_000,
 		IsEnabled:                     true,

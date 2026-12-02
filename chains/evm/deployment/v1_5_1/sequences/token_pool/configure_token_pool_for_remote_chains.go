@@ -23,18 +23,29 @@ import (
 )
 
 type ConfigureTokenPoolForRemoteChainsInput struct {
+	// ChainSelector identifies the chain the pool lives on. It must be carried in the
+	// input (not only the executor dependency) so that two invocations with otherwise
+	// identical inputs on different chains do not collide in the operations report
+	// cache, which keys on the sequence input alone. Without it, configuring two
+	// chains whose pool addresses are identical reuses the first chain's cached report
+	// and emits ops against the wrong chain.
+	ChainSelector    uint64
 	TokenPoolAddress common.Address
 	TokenPoolVersion *semver.Version
 	RemoteChains     map[uint64]tokensapi.RemoteChainConfig[[]byte, string]
 }
 
 type ConfigureTokenPoolForRemoteChainInput struct {
+	ChainSelector       uint64
 	TokenPoolAddress    common.Address
 	RemoteChainSelector uint64
 	RemoteChainConfig   tokensapi.RemoteChainConfig[[]byte, string]
 }
 
-func (c ConfigureTokenPoolForRemoteChainInput) Validate() error {
+func (c ConfigureTokenPoolForRemoteChainInput) Validate(chain evm.Chain) error {
+	if c.ChainSelector != chain.Selector {
+		return fmt.Errorf("chain selector %d does not match chain %s", c.ChainSelector, chain)
+	}
 	return evmutils.Wrap(
 		c.RemoteChainConfig.Validate(),
 		fmt.Sprintf("invalid remote chain config for remote chain selector %d", c.RemoteChainSelector),
@@ -53,6 +64,9 @@ var ConfigureTokenPoolForRemoteChains = cldf_ops.NewSequence(
 		// ConfigureTokensForTransfers) so we intentionally use the direct contract bindings
 		// over ExecuteOperation to avoid the possibility of reading stale onchain data from
 		// the operation reports cache.
+		if input.ChainSelector != chain.Selector {
+			return sequences.OnChainOutput{}, fmt.Errorf("chain selector %d does not match chain %s", input.ChainSelector, chain)
+		}
 		tokenPool, err := token_pool.NewTokenPool(input.TokenPoolAddress, chain.Client)
 		if err != nil {
 			return sequences.OnChainOutput{}, fmt.Errorf("failed to instantiate token pool contract: %w", err)
@@ -77,6 +91,7 @@ var ConfigureTokenPoolForRemoteChains = cldf_ops.NewSequence(
 				ConfigureTokenPoolForRemoteChain,
 				chain,
 				ConfigureTokenPoolForRemoteChainInput{
+					ChainSelector:       input.ChainSelector,
 					TokenPoolAddress:    tokenPool.Address(),
 					RemoteChainSelector: remoteChainSelector,
 					RemoteChainConfig:   remoteChainConfig,
@@ -100,7 +115,7 @@ var ConfigureTokenPoolForRemoteChain = cldf_ops.NewSequence(
 	tpops.Version,
 	"Configures a token pool on an EVM chain for transfers with other chains",
 	func(b cldf_ops.Bundle, chain evm.Chain, input ConfigureTokenPoolForRemoteChainInput) (sequences.OnChainOutput, error) {
-		if err := input.Validate(); err != nil {
+		if err := input.Validate(chain); err != nil {
 			return sequences.OnChainOutput{}, err
 		}
 
@@ -117,6 +132,19 @@ var ConfigureTokenPoolForRemoteChain = cldf_ops.NewSequence(
 		if err != nil {
 			return sequences.OnChainOutput{}, fmt.Errorf("failed to get supported chains: %w", err)
 		}
+		chainSupported := slices.Contains(sc, input.RemoteChainSelector)
+
+		// Read the currently configured remote token up front: whether it is changing decides both
+		// how the rate limits are resolved below and whether ApplyChainUpdates has to remove the
+		// existing lane config first.
+		var remoteTokenChanged bool
+		if chainSupported {
+			onchainRemoteToken, err := tp.GetRemoteToken(&bind.CallOpts{Context: b.GetContext()}, input.RemoteChainSelector)
+			if err != nil {
+				return sequences.OnChainOutput{}, fmt.Errorf("failed to get remote token: %w", err)
+			}
+			remoteTokenChanged = !bytes.Equal(onchainRemoteToken, input.RemoteChainConfig.RemoteToken)
+		}
 		localDecimals, err := tp.GetTokenDecimals(&bind.CallOpts{Context: b.GetContext()})
 		if err != nil {
 			return sequences.OnChainOutput{}, fmt.Errorf("failed to get token decimals: %w", err)
@@ -125,7 +153,7 @@ var ConfigureTokenPoolForRemoteChain = cldf_ops.NewSequence(
 		// A pool's type and version is immutable so we can safely use ExecuteOperation here
 		// without worrying about stale data from the cache.
 		tvReport, err := cldf_ops.ExecuteOperation(b, type_and_version.GetTypeAndVersion, chain, contract.FunctionInput[struct{}]{
-			ChainSelector: chain.Selector,
+			ChainSelector: input.ChainSelector,
 			Address:       input.TokenPoolAddress,
 			Args:          struct{}{},
 		})
@@ -154,7 +182,7 @@ var ConfigureTokenPoolForRemoteChain = cldf_ops.NewSequence(
 			)
 
 		case !outboundOk && !inboundOk:
-			if slices.Contains(sc, input.RemoteChainSelector) {
+			if chainSupported {
 				// Idempotent behavior: if we're re-calling this sequence and no rate limits are
 				// specified, then we re-use whatever is currently onchain to avoid accidentally
 				// overwriting existing onchain config
@@ -166,6 +194,17 @@ var ConfigureTokenPoolForRemoteChain = cldf_ops.NewSequence(
 				if err != nil {
 					return sequences.OnChainOutput{}, fmt.Errorf("failed to get inbound rate limiter state for remote chain %d: %w", input.RemoteChainSelector, err)
 				}
+				// Carrying the existing buckets forward is only safe while the lane keeps pointing at
+				// the same remote token. See tokensapi.ErrInboundRateLimitNotPortable for why, and
+				// DoesPoolUseLocalDecimals for which pools are affected (v1.5.1 always is, but the
+				// predicate is asked rather than assumed so this stays correct if that changes).
+				if remoteTokenChanged && onchainInboundBucket.IsEnabled &&
+					!tokensapi.DoesPoolUseLocalDecimals(chain.Family(), tvReport.Output.Version, tvReport.Output.Type.String()) {
+					return sequences.OnChainOutput{}, tokensapi.ErrInboundRateLimitNotPortable(
+						input.RemoteChainSelector, onchainInboundBucket.Capacity, onchainInboundBucket.Rate,
+					)
+				}
+
 				inputORL = tokensapi.RateLimiterConfig{
 					IsEnabled: onchainOutboundBucket.IsEnabled,
 					Capacity:  onchainOutboundBucket.Capacity,
@@ -205,15 +244,10 @@ var ConfigureTokenPoolForRemoteChain = cldf_ops.NewSequence(
 		// in the code.
 		reportWrites := []contract.WriteOutput{}
 		remotesToDel := []uint64{}
-		if slices.Contains(sc, input.RemoteChainSelector) {
-			remoteToken, err := tp.GetRemoteToken(&bind.CallOpts{Context: b.GetContext()}, input.RemoteChainSelector)
-			if err != nil {
-				return sequences.OnChainOutput{}, fmt.Errorf("failed to get remote token: %w", err)
-			}
-
+		if chainSupported {
 			// Token pool remote chain configuration can also vary depending on whether the
 			// remote token matches or not - see comment further below for more details.
-			if !bytes.Equal(remoteToken, input.RemoteChainConfig.RemoteToken) {
+			if remoteTokenChanged {
 				// If the remote token onchain is different from the one provided as input, then we
 				// need to ensure that ApplyChainUpdates removes any existing config for the remote
 				// chain before a new one is used.
@@ -263,7 +297,7 @@ var ConfigureTokenPoolForRemoteChain = cldf_ops.NewSequence(
 				// If either rate limiter config is different, then update it
 				if !isOutboundEqual || !isInboundEqual {
 					report, err := cldf_ops.ExecuteOperation(b, tpops.SetChainRateLimiterConfig, chain, contract.FunctionInput[tpops.SetChainRateLimiterConfigArgs]{
-						ChainSelector: chain.Selector,
+						ChainSelector: input.ChainSelector,
 						Address:       input.TokenPoolAddress,
 						Args: tpops.SetChainRateLimiterConfigArgs{
 							OutboundRateLimitConfig: token_pool.RateLimiterConfig{IsEnabled: inputORL.IsEnabled, Capacity: inputORL.Capacity, Rate: inputORL.Rate},
@@ -280,7 +314,7 @@ var ConfigureTokenPoolForRemoteChain = cldf_ops.NewSequence(
 				// If the exact 32-byte remote pool address is not registered, add it
 				if !hasRemoteTP {
 					report, err := cldf_ops.ExecuteOperation(b, tpops.AddRemotePool, chain, contract.FunctionInput[tpops.AddRemotePoolArgs]{
-						ChainSelector: chain.Selector,
+						ChainSelector: input.ChainSelector,
 						Address:       input.TokenPoolAddress,
 						Args: tpops.AddRemotePoolArgs{
 							RemoteChainSelector: remoteCS,
@@ -319,7 +353,7 @@ var ConfigureTokenPoolForRemoteChain = cldf_ops.NewSequence(
 		if len(reportWrites) == 0 {
 			paddedRemoteTokenPoolAddress := common.LeftPadBytes(input.RemoteChainConfig.RemotePool, 32)
 			applyChainUpdatesInput := contract.FunctionInput[tpops.ApplyChainUpdatesArgs]{
-				ChainSelector: chain.Selector,
+				ChainSelector: input.ChainSelector,
 				Address:       input.TokenPoolAddress,
 				Args: tpops.ApplyChainUpdatesArgs{
 					RemoteChainSelectorsToRemove: remotesToDel,

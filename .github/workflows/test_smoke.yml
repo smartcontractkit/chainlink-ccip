@@ -42,7 +42,7 @@ jobs:
         test:
           - name: TestE2ESmoke
             config: >-
-              ${{ 
+              ${{
                   github.event_name == 'workflow_dispatch' &&
                   ( inputs.custom_config != '' && inputs.custom_config || 'env.toml' )
                   || 'env.toml'
@@ -72,7 +72,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch'  && github.event.inputs.contract_version == 'local' }}
         run: |
           pushd ../chainlink-ton/contracts
-          nix develop .#contracts -c yarn 
+          nix develop .#contracts -c yarn
           nix develop .#contracts -c yarn build
           popd
           mkdir -p ../contracts && mv ../chainlink-ton/contracts/build/ ../contracts/build
@@ -105,8 +105,9 @@ jobs:
         uses: actions/setup-go@v6 # v6
         with:
           cache: true
-          go-version-file: devenv/go.mod
+          go-version: "1.27.1"
           cache-dependency-path: |
+            devenv/go.mod
             devenv/go.sum
       - name: Download Go dependencies
         run: |
@@ -120,19 +121,24 @@ jobs:
                 && go get github.com/smartcontractkit/chainlink-ton/deployment@${{ inputs.ton_ref }} \
                 && go get github.com/smartcontractkit/chainlink-ton@${{ inputs.ton_ref }} \
                 && break
-              echo "retry $i - unshallow race on chainlink-ton, sleeping 5s"
+              if [ "$i" -eq 3 ]; then
+                echo "failed to fetch chainlink-ton@${{ inputs.ton_ref }} after 3 attempts"
+                exit 1
+              fi
+              echo "retry $i - go get chainlink-ton failed, sleeping 5s"
               sleep 5
             done
             go mod tidy
           fi
           go mod download
+      - name: Build Solana validator image
+        run: just build-solana-validator-docker
       - name: Run CCIP environment with config
         env:
           JD_IMAGE: ${{ secrets.JD_IMAGE }}
         run: |
           cd cmd/ccip && go install . && cd -
           ccip u ${{ matrix.test.config }}
-          sleep 120 # wait for nodes to be ready, need a better way here
       - name: Install gotestsum
         run: go install gotest.tools/gotestsum@latest
       - name: Smoke Tests

@@ -96,7 +96,7 @@ var ConfigureCCTPChainForLanes = cldf_ops.NewSequence(
 		allowedFinality := defaultAllowedFinalityForChain(chain.Selector)
 
 		// Resolve address refs
-		refs, siloedUSDCRef, err := resolveConfigureCCTPChainRefs(dep.DataStore, chain.Selector, isHomeChainAndConfigureSiloedPool, input.RegisteredPoolRef)
+		refs, siloedUSDCRef, err := resolveConfigureCCTPChainRefs(dep.DataStore, chain.Selector, isHomeChainAndConfigureSiloedPool, dep.RegisteredPoolRef)
 		if err != nil {
 			return sequences.OnChainOutput{}, err
 		}
@@ -177,6 +177,25 @@ var ConfigureCCTPChainForLanes = cldf_ops.NewSequence(
 			return sequences.OnChainOutput{}, err
 		}
 		writes = append(writes, finalityWrites...)
+
+		// The fast finality fee is only set at deploy time otherwise; a verifier that already exists keeps
+		// whatever it was deployed with, so an explicit value is reconciled here.
+		// The allowlist admin is reconciled the same way, in the same write.
+		var allowlistAdmin *common.Address
+		if input.AllowlistAdmin != "" {
+			if !common.IsHexAddress(input.AllowlistAdmin) {
+				return sequences.OnChainOutput{}, fmt.Errorf("invalid AllowlistAdmin %q on chain %d", input.AllowlistAdmin, chain.Selector)
+			}
+			addr := common.HexToAddress(input.AllowlistAdmin)
+			allowlistAdmin = &addr
+		}
+		if input.FastFinalityBps != nil || allowlistAdmin != nil {
+			dynamicConfigWrites, err := applyCCTPVerifierDynamicConfig(b, chain, cctpVerifierAddress, input.FastFinalityBps, allowlistAdmin)
+			if err != nil {
+				return sequences.OnChainOutput{}, err
+			}
+			writes = append(writes, dynamicConfigWrites...)
+		}
 
 		// CCTP V2 token pool: set domains
 		cctpV2DomainUpdates, err := buildCCTPV2PoolDomainUpdates(dep, input)
@@ -268,15 +287,9 @@ var ConfigureCCTPChainForLanes = cldf_ops.NewSequence(
 		// Proactively configure the CCTP-through-CCV pool for all CCTP-capable remotes.
 		// This excludes lock-release lanes, but includes V1/V2 remotes so the CCV pool
 		// is ready before proxy routing is switched to CCTP_V2_WITH_CCV.
-		// Non-EVM remotes (e.g. Solana) are excluded: CCIP 2.0 does not support them, so
-		// CCTP_V2_WITH_CCV will never be enabled for them and preconfiguring the CCV pool
-		// would be wasted state.
 		cctpThroughCCVRemoteChainConfigs := make(map[uint64]tokens_core.RemoteChainConfig[[]byte, string])
 		for remoteChainSelector, remoteChainConfig := range remoteChainConfigs {
 			if input.RemoteChains[remoteChainSelector].LockOrBurnMechanism == MechanismLockRelease {
-				continue
-			}
-			if !isEVMRemote(remoteChainSelector) {
 				continue
 			}
 			cctpThroughCCVRemoteChainConfigs[remoteChainSelector] = remoteChainConfig
@@ -299,6 +312,30 @@ var ConfigureCCTPChainForLanes = cldf_ops.NewSequence(
 			return sequences.OnChainOutput{}, fmt.Errorf("failed to configure token for transfers: %w", err)
 		}
 		batchOps = append(batchOps, configureTokenForTransfersReport.Output.BatchOps...)
+
+		// Apply the token transfer fee config on the FeeQuoter for every lane, so the fee logic is
+		// the same regardless of USDC type. The v2 pool additionally carries its own per-lane fee
+		// config (applied above); the FeeQuoter is always configured so a lane behaves identically
+		// whether or not the pool holds the fee.
+		feeTokenRef := datastore.AddressRef{ChainSelector: input.ChainSelector, Address: input.USDCToken}
+		for remoteChainSelector, remoteChainConfig := range input.RemoteChains {
+			if remoteChainConfig.TokenTransferFeeConfig == nil {
+				continue
+			}
+			feeBatchOps, _, err := tokens_core.ApplyTokenTransferFeeConfigOnFeeQuoter(
+				b,
+				dep.BlockChains,
+				dep.DataStore,
+				input.ChainSelector,
+				remoteChainSelector,
+				feeTokenRef,
+				*remoteChainConfig.TokenTransferFeeConfig,
+			)
+			if err != nil {
+				return sequences.OnChainOutput{}, fmt.Errorf("failed to apply token transfer fee config for remote chain %d: %w", remoteChainSelector, err)
+			}
+			batchOps = append(batchOps, feeBatchOps...)
+		}
 
 		return sequences.OnChainOutput{
 			Addresses: addresses,
@@ -496,7 +533,7 @@ func maybeAddRemotePoolUSDCTokenPoolV162(
 func buildRemoteChainConfigs(dep adapters.ConfigureCCTPChainForLanesDeps, input adapters.ConfigureCCTPChainForLanesInput) (map[uint64]tokens_core.RemoteChainConfig[[]byte, string], error) {
 	configs := make(map[uint64]tokens_core.RemoteChainConfig[[]byte, string], len(input.RemoteChains))
 	for remoteChainSelector, remoteChain := range input.RemoteChains {
-		remotePoolAddress, err := dep.RemoteChains[remoteChainSelector].PoolAddress(dep.DataStore, dep.BlockChains, remoteChainSelector, input.RemoteRegisteredPoolRefs[remoteChainSelector])
+		remotePoolAddress, err := dep.RemoteChains[remoteChainSelector].PoolAddress(dep.DataStore, dep.BlockChains, remoteChainSelector, dep.RemoteRegisteredPoolRefs[remoteChainSelector])
 		if err != nil {
 			return nil, fmt.Errorf("failed to get remote pool address: %w", err)
 		}
@@ -505,11 +542,10 @@ func buildRemoteChainConfigs(dep adapters.ConfigureCCTPChainForLanesDeps, input 
 			return nil, fmt.Errorf("failed to get remote token address: %w", err)
 		}
 
-		feeCfg := (tokens_core.PartialTokenTransferFeeConfig{}).Populate(remoteChain.TokenTransferFeeConfig)
 		configs[remoteChainSelector] = tokens_core.RemoteChainConfig[[]byte, string]{
 			RemotePool:                common.LeftPadBytes(remotePoolAddress, 32),
 			RemoteToken:               common.LeftPadBytes(remoteTokenAddress, 32),
-			TokenTransferFeeConfig:    &feeCfg,
+			TokenTransferFeeConfig:    remoteChain.TokenTransferFeeConfig,
 			OutboundRateLimiterConfig: &remoteChain.OutboundRateLimiterConfig,
 			InboundRateLimiterConfig:  &remoteChain.InboundRateLimiterConfig,
 		}
@@ -518,17 +554,13 @@ func buildRemoteChainConfigs(dep adapters.ConfigureCCTPChainForLanesDeps, input 
 }
 
 // buildVerifierResolverOutboundArgs builds outbound implementation args for the CCTPVerifierResolver.
-// Includes every CCTP-capable EVM remote (V1, V2, V2_WITH_CCV) and excludes lock-release lanes, matching the
+// Includes every CCTP-capable remote (V1, V2, V2_WITH_CCV) and excludes lock-release lanes, matching the
 // set of chains preconfigured on the CCTP-through-CCV pool. This keeps CCTPThroughCCVTokenPool.getTokenTransferFeeConfig
 // from reverting on V1 remotes before proxy routing is switched to CCTP_V2_WITH_CCV.
-// Non-EVM remotes (e.g. Solana) are skipped: CCIP 2.0 does not support them, so the CCV pool will never be used for them.
 func buildVerifierResolverOutboundArgs(input adapters.ConfigureCCTPChainForLanesInput, cctpVerifierAddress common.Address) []versioned_verifier_resolver.OutboundImplementationArgs {
 	out := make([]versioned_verifier_resolver.OutboundImplementationArgs, 0, len(input.RemoteChains))
 	for remoteChainSelector, remoteChain := range input.RemoteChains {
 		if remoteChain.LockOrBurnMechanism == MechanismLockRelease {
-			continue
-		}
-		if !isEVMRemote(remoteChainSelector) {
 			continue
 		}
 		out = append(out, versioned_verifier_resolver.OutboundImplementationArgs{
@@ -537,16 +569,6 @@ func buildVerifierResolverOutboundArgs(input adapters.ConfigureCCTPChainForLanes
 		})
 	}
 	return out
-}
-
-// isEVMRemote reports whether a remote chain selector belongs to the EVM family.
-// Selectors that fail to resolve are treated as non-EVM (skipped by callers).
-func isEVMRemote(remoteChainSelector uint64) bool {
-	family, err := chain_selectors.GetSelectorFamily(remoteChainSelector)
-	if err != nil {
-		return false
-	}
-	return family == chain_selectors.FamilyEVM
 }
 
 // buildUSDCTokenPoolProxyMechanismArgs builds remote chain selectors and lock/burn mechanisms for the USDCTokenPoolProxy.
@@ -572,10 +594,6 @@ func buildCCTPVerifierArgs(dep adapters.ConfigureCCTPChainForLanesDeps, input ad
 	for remoteChainSelector, remoteChain := range input.RemoteChains {
 		if dep.RemoteChains[remoteChainSelector].USDCType() == adapters.NonCanonical {
 			// Non-canonical USDC chains do not support CCTP, so we don't need to perform any CCTP-specific operations.
-			continue
-		}
-		if !isEVMRemote(remoteChainSelector) {
-			// Non-EVM remotes (e.g. Solana) are not supported by CCIP 2.0 yet, so we don't configure it yet.
 			continue
 		}
 		allowedCallerOnDest, err := dep.RemoteChains[remoteChainSelector].CCTPV2AllowedCallerOnDest(dep.DataStore, dep.BlockChains, remoteChainSelector)
@@ -851,6 +869,44 @@ func applyCCTPVerifierFinality(b cldf_ops.Bundle, chain evm.Chain, verifierAddre
 		return nil, fmt.Errorf("failed to set allowed finality config on CCTPVerifier: %w", err)
 	}
 	return []contract_utils.WriteOutput{setFinalityReport.Output}, nil
+}
+
+// applyCCTPVerifierDynamicConfig sets the CCTPVerifier's fast finality fee (in basis points) and allowlist admin
+// when they differ from the ones on chain; a nil value leaves that field alone. The rest of the dynamic config is
+// read back and written unchanged, because setDynamicConfig replaces the whole struct.
+func applyCCTPVerifierDynamicConfig(b cldf_ops.Bundle, chain evm.Chain, verifierAddress common.Address, fastFinalityBps *uint16, allowlistAdmin *common.Address) ([]contract_utils.WriteOutput, error) {
+	currentReport, err := cldf_ops.ExecuteOperation(b, cctp_verifier.GetDynamicConfig, chain, contract_utils.FunctionInput[struct{}]{
+		ChainSelector: chain.Selector,
+		Address:       verifierAddress,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get dynamic config from CCTPVerifier: %w", err)
+	}
+	return desiredDynamicConfigWrites(b, chain, verifierAddress, currentReport.Output, fastFinalityBps, allowlistAdmin)
+}
+
+// desiredDynamicConfigWrites returns the write that moves the dynamic config to the desired fast finality fee and
+// allowlist admin, or none when it already is there.
+func desiredDynamicConfigWrites(b cldf_ops.Bundle, chain evm.Chain, verifierAddress common.Address, current cctp_verifier.DynamicConfig, fastFinalityBps *uint16, allowlistAdmin *common.Address) ([]contract_utils.WriteOutput, error) {
+	next := current
+	if fastFinalityBps != nil {
+		next.FastFinalityBps = *fastFinalityBps
+	}
+	if allowlistAdmin != nil {
+		next.AllowlistAdmin = *allowlistAdmin
+	}
+	if next == current {
+		return nil, nil
+	}
+	setReport, err := cldf_ops.ExecuteOperation(b, cctp_verifier.SetDynamicConfig, chain, contract_utils.FunctionInput[cctp_verifier.DynamicConfig]{
+		ChainSelector: chain.Selector,
+		Address:       verifierAddress,
+		Args:          next,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to set dynamic config on CCTPVerifier: %w", err)
+	}
+	return []contract_utils.WriteOutput{setReport.Output}, nil
 }
 
 // applyCCTPV2PoolSetDomainsWrites sets domains on the CCTP V2 token pool,

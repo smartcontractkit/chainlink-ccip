@@ -37,6 +37,7 @@ import (
 	evmadapters "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/adapters"
 	_ "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_5_1/adapters" // register v1.5.1 token pool adapter
 	_ "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_6_1/adapters" // register v1.6.0/v1.6.1 token pool adapter
+	_ "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_6_2/adapters" // register v1.6.2 token pool adapter
 	_ "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/adapters" // register FeeQuoter 2.0 updater for UpdateFeeQuoterChangeset
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/gobindings/generated/v1_6_0/ccip_home"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/gobindings/generated/v1_6_0/rmn_home"
@@ -93,7 +94,7 @@ func DeployContractsForSelector(ctx context.Context, env *deployment.Environment
 	// admin and fails without it, and the UltraFastCurse instance in turn needs the CLLCCIP
 	// timelock as its admin, so the two must be deployed in that order before any contracts.
 	for _, qualifier := range []string{cciputils.CLLQualifier, cciputils.UltraFastCurseMCMSQualifier} {
-		if err := deployMCMSInstance(env, runningDS, dReg, version, selector, qualifier); err != nil {
+		if err := deployMCMSInstance(env, runningDS, dReg, version, contractVersion, selector, qualifier); err != nil {
 			return nil, err
 		}
 	}
@@ -198,6 +199,7 @@ func deployMCMSInstance(
 	runningDS *datastore.MemoryDataStore,
 	dReg *deployops.DeployerRegistry,
 	version *semver.Version,
+	contractVersion string,
 	selector uint64,
 	qualifier string,
 ) error {
@@ -208,6 +210,7 @@ func deployMCMSInstance(
 			Proposer:         SingleGroupMCMS(),
 			TimelockMinDelay: big.NewInt(1),
 			Qualifier:        ptr.String(qualifier),
+			ContractVersion:  contractVersion,
 		},
 	}
 
@@ -386,7 +389,7 @@ func ConnectContractsWithSelectors(ctx context.Context, e *deployment.Environmen
 			Selector:    destSelector,
 			TokenPrices: chainBTokenPrices,
 		}
-		connectOut, err := lanesapi.ConnectChains(lanesapi.GetLaneAdapterRegistry(), mcmsRegistry).Apply(*e, lanesapi.ConnectChainsConfig{
+		connectOut, err := lanesapi.ConnectChains(lanesapi.GetLaneAdapterRegistry(), mcmsRegistry, nil).Apply(*e, lanesapi.ConnectChainsConfig{
 			Lanes: []lanesapi.LaneConfig{
 				{
 					Version: version,

@@ -17,9 +17,9 @@ import (
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/operations/offramp"
 	rmnremoteops "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/operations/rmn_remote"
 	solrouterops "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/operations/router"
-	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v0_1_1/ccip_offramp"
-	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v0_1_1/ccip_router"
-	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v0_1_1/rmn_remote"
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/ccip_offramp"
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/ccip_router"
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/rmn_remote"
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/utils/state"
 	api "github.com/smartcontractkit/chainlink-ccip/deployment/fastcurse"
 	datastore_utils "github.com/smartcontractkit/chainlink-ccip/deployment/utils/datastore"
@@ -84,7 +84,7 @@ func (ca *CurseAdapter) Initialize(e cldf.Environment, selector uint64) error {
 	if !exists {
 		return fmt.Errorf("solana chain with selector %d not found in environment", selector)
 	}
-	rmnRemoteRef, err := datastore_utils.FindAndFormatRef(
+	rmnRemoteRef, err := datastore_utils.FindAndFormatRefByMajor(
 		e.DataStore,
 		datastore.AddressRef{
 			ChainSelector: selector,
@@ -106,7 +106,7 @@ func (ca *CurseAdapter) Initialize(e cldf.Environment, selector uint64) error {
 	if err != nil {
 		return fmt.Errorf("failed to find RMNRemoteCurses PDA: %w", err)
 	}
-	routerRef, err := datastore_utils.FindAndFormatRef(
+	routerRef, err := datastore_utils.FindAndFormatRefByMajor(
 		e.DataStore,
 		datastore.AddressRef{
 			ChainSelector: selector,
@@ -133,7 +133,7 @@ func (ca *CurseAdapter) IsSubjectCursedOnChain(e cldf.Environment, selector uint
 
 func (ca *CurseAdapter) IsChainConnectedToTargetChain(e cldf.Environment, selector uint64, targetSel uint64) (bool, error) {
 	// get offRamp address
-	offRampAddr, err := datastore_utils.FindAndFormatRef(e.DataStore, datastore.AddressRef{
+	offRampAddr, err := datastore_utils.FindAndFormatRefByMajor(e.DataStore, datastore.AddressRef{
 		ChainSelector: selector,
 		Type:          datastore.ContractType(offramp.ContractType),
 		Version:       offramp.Version,

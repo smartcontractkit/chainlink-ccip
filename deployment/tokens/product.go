@@ -3,6 +3,7 @@ package tokens
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 	"sync"
 
@@ -35,18 +36,36 @@ type TokenFeeAdapter interface {
 	GetDefaultTokenTransferFeeConfig(src uint64, dst uint64) TokenTransferFeeConfig
 }
 
-// TokenPoolAdminAdapter is an optional interface for adapters that support updating a token
-// pool's admin roles. Implementations must read the current on-chain values and emit no
-// writes when the desired values already match (idempotent apply).
-type TokenPoolAdminAdapter interface {
-	SetTokenPoolAdmins() *cldf_ops.Sequence[SetTokenPoolAdminsSequenceInput, sequences.OnChainOutput, cldf_chain.BlockChains]
+// TokenPoolDynamicConfigAdapter is an optional interface for adapters that support updating a
+// token pool's dynamic configuration: its router and its admin roles. These are bundled
+// because v2.0+ EVM pools write router and both admins in a single SetDynamicConfig call.
+// Implementations must read the current on-chain values and emit no writes when the desired
+// values already match (idempotent apply).
+type TokenPoolDynamicConfigAdapter interface {
+	SetTokenPoolDynamicConfig() *cldf_ops.Sequence[SetTokenPoolDynamicConfigSequenceInput, sequences.OnChainOutput, cldf_chain.BlockChains]
 }
 
-// SetTokenPoolAdminsSequenceInput defines the input for updating a token pool's admin roles.
-// Nil fields are left unchanged on-chain.
-type SetTokenPoolAdminsSequenceInput struct {
+// TokenPoolOwnershipChecker is an optional interface for adapters that can report whether a
+// token pool is owned by a third party. It is used by ConfigureTokensForTransfers to skip
+// owner-gated writes on pools we do not control when SkipIfMissingPermissions is enabled.
+type TokenPoolOwnershipChecker interface {
+	// IsPoolExternallyOwned reports whether neither the MCMS timelock nor the chain deployer owns the
+	// pool referenced by poolRef on chainSelector. Implementations read the owner on-chain and compare
+	// against the timelock (from the datastore) and the chain deployer (from env). tokenRef is needed by
+	// families whose ownership is per token (e.g. Solana, where one pool program serves many mints) and
+	// may be ignored by others. A failure to read the owner is returned as an error and must be treated
+	// as fatal (never treated as a skip).
+	IsPoolExternallyOwned(e deployment.Environment, chainSelector uint64, poolRef datastore.AddressRef, tokenRef datastore.AddressRef) (bool, error)
+}
+
+// SetTokenPoolDynamicConfigSequenceInput defines the input for updating a token pool's router
+// and admin roles. Nil fields are left unchanged on-chain.
+type SetTokenPoolDynamicConfigSequenceInput struct {
 	// Selector is the chain selector for the chain on which the pool lives.
 	Selector uint64 `json:"selector" yaml:"selector"`
+	// Router, if non-nil, is the desired router address (already resolved to a
+	// family-specific string by the changeset).
+	Router *string `json:"router,omitempty" yaml:"router,omitempty"`
 	// RateLimitAdmin, if non-nil, is the desired rate limit admin.
 	RateLimitAdmin *string `json:"rateLimitAdmin,omitempty" yaml:"rateLimitAdmin,omitempty"`
 	// FeeAdmin, if non-nil, is the desired fee admin.
@@ -68,9 +87,9 @@ type TokenAdminRoleAdapter interface {
 }
 
 // RemotePoolRemover is an optional interface for adapters that support removing remote pool
-// entries from a token pool. Implementations must read the current on-chain remote pools and
-// return a clear error when a requested remote pool is not currently configured, rather than
-// emitting a no-op transaction.
+// entries from a token pool. Implementations must read the current on-chain remote pools and skip
+// (with a warning) a requested remote pool that is not currently configured, rather than emitting a
+// no-op transaction, so removals are idempotent across re-runs.
 type RemotePoolRemover interface {
 	RemoveRemotePools() *cldf_ops.Sequence[RemoveRemotePoolsSequenceInput, sequences.OnChainOutput, cldf_chain.BlockChains]
 }
@@ -85,11 +104,38 @@ type RemoveRemotePoolsSequenceInput struct {
 }
 
 // RemotePoolToRemove identifies a single remote pool entry to remove from a token pool. The
-// remote pool is referenced by an AddressRef so operators can identify it by qualifier, by
-// address, or by any other unique combination of ref fields.
+// remote pool's Address is required: it is the address the pool stores for the remote (in the
+// remote chain family's address format), and is what the removal matches against on-chain.
 type RemotePoolToRemove struct {
 	Selector uint64               `json:"selector" yaml:"selector"`
 	Remote   datastore.AddressRef `json:"remote" yaml:"remote"`
+}
+
+// RemoteChainConfigRemover is an interface for adapters that can remove a token pool's remote
+// chain configuration, not just its remote pool entries. Removing a chain config deletes the remote
+// token and rate-limit buckets for that selector as well as every remote pool entry, so
+// implementations must only remove selectors the caller has deliberately decided to retire.
+// RemoveRemotePools gates the selectors it passes on the pool's live supported chains, so
+// implementations emit the removal directly rather than re-checking it. An adapter may implement
+// this interface while a specific pool version cannot remove chain configs (e.g. EVM 1.2.0/1.4.0):
+// SupportsRemoteChainConfigRemoval reports false and the planner rejects the request before
+// planning any write.
+type RemoteChainConfigRemover interface {
+	RemoveRemoteChainConfigs() *cldf_ops.Sequence[RemoveRemoteChainConfigsSequenceInput, sequences.OnChainOutput, cldf_chain.BlockChains]
+	// SupportsRemoteChainConfigRemoval reports whether this adapter can remove chain configs for the
+	// resolved pool version. Adapters that cannot return false, so the planner fails before any
+	// write and can route unsupported peers through skipUnsupportedPeers.
+	SupportsRemoteChainConfigRemoval() bool
+}
+
+// RemoveRemoteChainConfigsSequenceInput defines the input for removing remote chain configurations
+// from a token pool. Each selector in RemoteChainSelectors has its whole remote chain config
+// removed (remote pools, remote token and rate limits).
+type RemoveRemoteChainConfigsSequenceInput struct {
+	Selector             uint64               `json:"selector" yaml:"selector"`
+	TokenPoolRef         datastore.AddressRef `json:"tokenPoolRef" yaml:"tokenPoolRef"`
+	TokenRef             datastore.AddressRef `json:"tokenRef" yaml:"tokenRef"`
+	RemoteChainSelectors []uint64             `json:"remoteChainSelectors" yaml:"remoteChainSelectors"`
 }
 
 // TokenRefResolver is an optional interface that can be implemented by TokenAdapters. It acts as a form of middleware that allows token
@@ -127,11 +173,15 @@ type RateLimitReaderAdapter interface {
 
 // TokenAdminRegistryReader is a versionless interface for reading the active pool from a chain's
 // TokenAdminRegistry (or equivalent). Implementations are registered per chain family via
-// TokenAdapterRegistry.RegisterTokenAdminRegistryReader and can be looked up by family regardless
-// of pool version.
+// TokenAdapterRegistry.RegisterTokenAdminRegistryReader, or implicitly by registering a
+// TokenAdminRegistryManager, and can be looked up by family regardless of pool version.
 type TokenAdminRegistryReader interface {
 	// GetActivePool returns the pool currently registered for tokenRef in the TokenAdminRegistry
-	// as raw address bytes. Returns empty bytes (no error) when no pool is registered.
+	// as raw address bytes. Returns empty bytes (no error) when no pool is registered; any other
+	// failure to read the registry must be returned as an error, not reported as "no pool".
+	// The bytes must be in the same form the family's TokenAdapter.AddressRefToBytes returns for
+	// the resolved pool ref, so callers can compare them chain-agnostically with bytes.Equal (e.g.
+	// EVM: the pool contract address; Solana: the pool program ID).
 	// Overrides are optional registry refs to use instead of the datastore default;
 	// the first one that resolves from the datastore is used.
 	GetActivePool(e deployment.Environment, chainSelector uint64, tokenRef datastore.AddressRef, overrides ...datastore.AddressRef) ([]byte, error)
@@ -139,19 +189,65 @@ type TokenAdminRegistryReader interface {
 	GetTokenAdminRegistryRef(e deployment.Environment, chainSelector uint64) (datastore.AddressRef, error)
 }
 
+// TokenAdminRegistryWriter is a versionless interface for write operations on a chain's
+// TokenAdminRegistry (or equivalent). A family provides it by registering a
+// TokenAdminRegistryManager. There is no official unregister on-chain: a pool is unregistered by
+// setting the registry's pool to the null/zero pool.
+//
+// UnregisterToken is unconditional: it clears the token's registry entry whatever pool it
+// currently points at. Callers that must not clobber a registration that has moved on to another
+// pool are responsible for checking the active pool first (e.g. compare GetActivePool with the
+// family adapter's AddressRefToBytes for the pool being removed), as RemoveRemotePools does.
+type TokenAdminRegistryWriter interface {
+	// UnregisterToken returns a sequence that sets the token's registry pool to the null/zero pool.
+	UnregisterToken() *cldf_ops.Sequence[UnregisterTokenSequenceInput, sequences.OnChainOutput, cldf_chain.BlockChains]
+}
+
+// TokenAdminRegistryManager combines the versionless TAR reader and writer for a chain family. A
+// family whose TAR can only be read registers a TokenAdminRegistryReader instead.
+type TokenAdminRegistryManager interface {
+	TokenAdminRegistryReader
+	TokenAdminRegistryWriter
+}
+
+// UnregisterTokenSequenceInput defines the input for unregistering a token from the
+// TokenAdminRegistry. The token is unregistered by setting its registry pool to the null/zero
+// pool; see TokenAdminRegistryWriter for the caller's responsibility to check the active pool.
+type UnregisterTokenSequenceInput struct {
+	// Selector is the chain selector for the chain on which the registry lives.
+	Selector uint64 `json:"selector" yaml:"selector"`
+	// TokenRef is the fully resolved token reference.
+	TokenRef datastore.AddressRef `json:"tokenRef" yaml:"tokenRef"`
+	// RegistryRef optionally overrides the registry ref used instead of the datastore default.
+	RegistryRef datastore.AddressRef `json:"registryRef,omitempty" yaml:"registryRef,omitempty"`
+	// ExistingDataStore is the datastore containing existing deployment data.
+	ExistingDataStore datastore.DataStore `json:"-" yaml:"-"`
+}
+
 // TokenPoolMigrator is an optional interface implemented by adapters that can read an existing pool's
 // cross-chain configuration on-chain. It powers AutoMigrateRemoteChains: during an upgrade, the remote
 // chains/tokens/pools the active pool is configured for are read back (as raw bytes) and carried forward
-// onto the new pool. All addresses are raw on-chain bytes so the interface stays chain-family-agnostic;
-// callers convert them per family via the AddressNormalizer registry when a string form is needed.
+// onto the new pool. It is also used by RemoveRemotePools to discover a pool's remotes for the
+// allRemotes/deactivate modes and to read a peer's remote list during the reverse pass. All addresses
+// are raw on-chain bytes so the interface stays chain-family-agnostic; callers convert them per family
+// via the AddressNormalizer registry when a string form is needed.
+//
+// NOTE: a Solana pool implementing these reads is NOT a migration source. The auto-migrate gate requires
+// a v2.0.0+ target pool, which no Solana pool has, so Solana always bails at the graceful skip before the
+// TokenPoolMigrator assert.
+//
+// tokenAddr is the token (mint) the pool serves, as raw on-chain bytes. EVM adapters ignore it (the pool
+// contract alone identifies the token), but Solana needs it to derive the pool config PDA, which is keyed
+// by (chain_selector, mint, program_id). poolAddr may be either the pool program ID or the pool config PDA
+// on Solana; implementations must accept both forms.
 type TokenPoolMigrator interface {
 	// GetSupportedChains returns the remote chain selectors the pool at poolAddr is configured for.
-	GetSupportedChains(e deployment.Environment, chainSelector uint64, poolAddr []byte) ([]uint64, error)
+	GetSupportedChains(e deployment.Environment, chainSelector uint64, poolAddr, tokenAddr []byte) ([]uint64, error)
 	// GetRemoteToken returns the remote token (raw bytes) the pool at poolAddr uses for remoteSelector.
-	GetRemoteToken(e deployment.Environment, chainSelector uint64, poolAddr []byte, remoteSelector uint64) ([]byte, error)
+	GetRemoteToken(e deployment.Environment, chainSelector uint64, poolAddr, tokenAddr []byte, remoteSelector uint64) ([]byte, error)
 	// GetRemotePools returns the remote pools (raw bytes) the pool at poolAddr is linked to for remoteSelector.
 	// A pool may have more than one during a remote-side upgrade.
-	GetRemotePools(e deployment.Environment, chainSelector uint64, poolAddr []byte, remoteSelector uint64) ([][]byte, error)
+	GetRemotePools(e deployment.Environment, chainSelector uint64, poolAddr, tokenAddr []byte, remoteSelector uint64) ([][]byte, error)
 }
 
 // TokenAdapter defines the interface that each chain family + token pool version combo must implement to support cross-chain token configuration.
@@ -180,9 +276,16 @@ type TokenAdapter interface {
 	DeployTokenVerify(e deployment.Environment, in DeployTokenInput) error
 	DeployTokenPoolForToken() *cldf_ops.Sequence[DeployTokenPoolInput, sequences.OnChainOutput, cldf_chain.BlockChains]
 	UpdateAuthorities() *cldf_ops.Sequence[UpdateAuthoritiesInput, sequences.OnChainOutput, *deployment.Environment]
-	// MigrateLockReleasePoolLiquiditySequence returns a sequence that migrates liquidity from a legacy
-	// LockReleaseTokenPool (v1.5.1/v1.6.1) to a v2.0 lockbox-based pool. Returns nil if not supported.
-	// Used by the standalone MigrateLockReleasePoolLiquidity changeset.
+	// MigrateLockReleasePoolLiquiditySequence returns the adapter's half of a lock-release liquidity
+	// migration. Returns nil if not supported. Used by the standalone MigrateLockReleasePoolLiquidity
+	// changeset and the token expansion liquidity seed.
+	//
+	// A migration is composed of two sequences from two adapters:
+	//   - the SOURCE, resolved from the OLD pool's version, extracts liquidity to the timelock with
+	//     that version's own bindings and records the amounts it moved in input.Resolved;
+	//   - the SINK, always the v2.0.0 adapter, funds the new pool's lockbox(es) with those amounts.
+	//
+	// A legacy adapter therefore returns its source here, and the v2.0.0 adapter returns its sink.
 	MigrateLockReleasePoolLiquiditySequence() *cldf_ops.Sequence[MigrateLockReleasePoolLiquidityInput, sequences.OnChainOutput, cldf_chain.BlockChains]
 }
 
@@ -197,15 +300,28 @@ type MigrateLockReleasePoolLiquidityInput struct {
 	// Amount specifies an exact token amount to migrate. Mutually exclusive with BasisPoints.
 	Amount *big.Int
 	// BasisPoints specifies a percentage of the old pool's balance to migrate (1-10000, where 10000 = 100%).
-	// Mutually exclusive with Amount. For siloed pools, only BasisPoints is supported.
+	// Mutually exclusive with Amount.
 	BasisPoints *uint16
+	// SiloExactAmounts specifies exact per-silo migration amounts, keyed by remote chain selector.
+	// Mutually exclusive with Amount/BasisPoints. When set, every siloed chain on the old pool must
+	// have a corresponding entry (exact mode is explicit, not inferred). Amounts are raw base units.
+	SiloExactAmounts []SiloExactAmount
+	// UnsiloedExactAmount specifies the exact amount to migrate from the unsiloed (shared) balance.
+	// Mutually exclusive with Amount/BasisPoints. Required when SiloExactAmounts is set and the old
+	// pool holds unsiloed liquidity, unless SkipUnsiloed is set. Nil means unset, not zero.
+	UnsiloedExactAmount *big.Int
+	// SkipUnsiloed, when true, migrates nothing from the unsiloed (shared) balance even when the old
+	// pool holds some. Valid only in exact mode (SiloExactAmounts set) and mutually exclusive with
+	// UnsiloedExactAmount. Use when the shared bucket has no destination on the new pool or is not
+	// part of this migration; the balance is left untouched in the old pool.
+	SkipUnsiloed bool
 	// UnsiloedLockBoxAddress names the lockbox that receives the old pool's unsiloed (shared) balance.
 	//
-	// Required when migrating a siloed pool that holds unsiloed liquidity. The shared balance backs
-	// the pool's non-siloed chains, and those chains may map to a different lockbox than any siloed
-	// chain, so there is nothing on-chain to infer the destination from. Guessing here would send the
-	// shared balance to a silo that does not own it: no funds are lost, but the chains that should
-	// draw on the shared balance cannot release.
+	// Required when migrating a siloed pool that holds unsiloed liquidity, unless SkipUnsiloed is
+	// set. The shared balance backs the pool's non-siloed chains, and those chains may map to a
+	// different lockbox than any siloed chain, so there is nothing on-chain to infer the destination
+	// from. Guessing here would send the shared balance to a silo that does not own it: no funds are
+	// lost, but the chains that should draw on the shared balance cannot release.
 	//
 	// Must match one of the lockboxes in the new pool's getAllLockBoxConfigs. Ignored for
 	// non-siloed pools, which have a single lockbox.
@@ -216,6 +332,134 @@ type MigrateLockReleasePoolLiquidityInput struct {
 	UsePlainTransfer bool
 	// SetPoolConfig, if provided, triggers a setPool call on the TokenAdminRegistry after migration.
 	SetPoolConfig *MigrationSetPoolConfig
+
+	// Below is not provided by the user and populated programmatically.
+
+	// Resolved is written by the source sequence and read by the caller to fund the v2.0.0 sink. The
+	// caller pre-allocates it before executing the source; the source mutates it through the
+	// value-passed input.
+	Resolved *MigrateLockReleasePoolLiquidityResolved
+}
+
+// MigrateLockReleasePoolLiquidityResolved carries the amounts the SOURCE resolved (the amounts it
+// moves to the timelock), so the caller can feed them to the v2.0.0 SINK.
+type MigrateLockReleasePoolLiquidityResolved struct {
+	// Amount is the raw token amount the source moves to the timelock (bps/raw resolved). Unset for
+	// siloed sources, which populate SiloAmounts/UnsiloedAmount instead.
+	Amount *big.Int
+	// SiloAmounts is populated only by siloed sources.
+	SiloAmounts []SiloExactAmount
+	// UnsiloedAmount is populated only by siloed sources; nil/zero means none.
+	UnsiloedAmount *big.Int
+}
+
+// Validate checks the user-provided migration parameters. It does not touch the chain.
+func (input MigrateLockReleasePoolLiquidityInput) Validate() error {
+	exactMode := input.IsExactSiloMode()
+	legacyMode := input.Amount != nil || input.BasisPoints != nil
+
+	// Checked before the mode checks so a SkipUnsiloed misuse gets its own message rather than the
+	// generic "one of ... must be provided".
+	if input.SkipUnsiloed {
+		if input.UnsiloedExactAmount != nil {
+			return errors.New("SkipUnsiloed and UnsiloedExactAmount are mutually exclusive")
+		}
+		if len(input.SiloExactAmounts) == 0 {
+			return errors.New("SkipUnsiloed requires SiloExactAmounts to also be set; exact mode cannot migrate the unsiloed bucket alone")
+		}
+	}
+	if exactMode && legacyMode {
+		return errors.New("SiloExactAmounts/UnsiloedExactAmount are mutually exclusive with Amount/BasisPoints")
+	}
+	if !exactMode && !legacyMode {
+		return errors.New("one of Amount, BasisPoints, or SiloExactAmounts/UnsiloedExactAmount must be provided")
+	}
+	if input.Amount != nil && input.BasisPoints != nil {
+		return errors.New("Amount and BasisPoints are mutually exclusive")
+	}
+	if input.BasisPoints != nil {
+		bp := *input.BasisPoints
+		if bp == 0 || bp > 10000 {
+			return fmt.Errorf("BasisPoints must be between 1 and 10000, got %d", bp)
+		}
+	}
+	if input.Amount != nil && input.Amount.Sign() <= 0 {
+		return errors.New("Amount must be positive")
+	}
+	if exactMode {
+		// UnsiloedExactAmount is a companion to SiloExactAmounts, not a standalone mode: migrating
+		// only the shared bucket while leaving every silo untouched isn't supported by the siloed
+		// source (it would migrate all siloed chains too), so reject it outright rather than silently
+		// draining silos the operator didn't intend to touch.
+		if input.UnsiloedExactAmount != nil && len(input.SiloExactAmounts) == 0 {
+			return errors.New("UnsiloedExactAmount requires SiloExactAmounts to also be set; exact mode cannot migrate the unsiloed bucket alone")
+		}
+		seen := make(map[uint64]bool, len(input.SiloExactAmounts))
+		for i, sa := range input.SiloExactAmounts {
+			if seen[sa.ChainSelector] {
+				return fmt.Errorf("duplicate ChainSelector %d in SiloExactAmounts", sa.ChainSelector)
+			}
+			seen[sa.ChainSelector] = true
+			if sa.Amount == nil || sa.Amount.Sign() < 0 {
+				return fmt.Errorf("SiloExactAmounts[%d].Amount must be positive", i)
+			}
+		}
+		if input.UnsiloedExactAmount != nil && input.UnsiloedExactAmount.Sign() <= 0 {
+			return errors.New("UnsiloedExactAmount must be positive")
+		}
+	}
+	if input.OldPoolAddress == "" || input.NewPoolAddress == "" {
+		return errors.New("OldPoolAddress and NewPoolAddress must be provided")
+	}
+	if input.TimelockAddress == "" {
+		return errors.New("TimelockAddress must be provided")
+	}
+	return nil
+}
+
+// IsExactSiloMode reports whether the input requests exact-amount migration (per-silo and/or
+// unsiloed shared bucket) rather than the legacy Amount/BasisPoints proportional mode.
+func (input MigrateLockReleasePoolLiquidityInput) IsExactSiloMode() bool {
+	return len(input.SiloExactAmounts) > 0 || input.UnsiloedExactAmount != nil
+}
+
+// SiloExactAmount returns the exact amount configured for the given remote chain's silo, if any.
+func (input MigrateLockReleasePoolLiquidityInput) SiloExactAmount(chainSel uint64) (*big.Int, bool) {
+	for _, sa := range input.SiloExactAmounts {
+		if sa.ChainSelector == chainSel {
+			return sa.Amount, true
+		}
+	}
+	return nil, false
+}
+
+// ComputeAmount resolves the legacy Amount/BasisPoints mode against balance. A raw Amount is
+// returned as-is; BasisPoints is applied to balance, rounding down.
+func (input MigrateLockReleasePoolLiquidityInput) ComputeAmount(balance *big.Int) (*big.Int, error) {
+	if input.Amount != nil {
+		return new(big.Int).Set(input.Amount), nil
+	}
+	if input.BasisPoints == nil {
+		return nil, errors.New("one of Amount or BasisPoints must be provided")
+	}
+	bp := *input.BasisPoints
+	if bp == 0 || bp > 10000 {
+		return nil, fmt.Errorf("BasisPoints must be between 1 and 10000, got %d", bp)
+	}
+	if bp == 10000 {
+		return new(big.Int).Set(balance), nil
+	}
+	amount := new(big.Int).Mul(balance, big.NewInt(int64(bp)))
+	return amount.Div(amount, big.NewInt(10000)), nil
+}
+
+// SiloExactAmount specifies an exact migration amount for a single silo, keyed by the remote chain
+// selector whose silo it funds.
+type SiloExactAmount struct {
+	// ChainSelector is the remote chain whose silo this amount funds.
+	ChainSelector uint64
+	// Amount is the exact amount, in raw base units, to migrate for this silo.
+	Amount *big.Int
 }
 
 // MigrationSetPoolConfig configures the optional setPool call during migration.
@@ -337,6 +581,26 @@ func (rl RateLimiterConfigFloatInput) Validate() error {
 	return nil
 }
 
+// ValidatePrecision rejects capacity/rate that cannot be represented exactly at
+// the given number of token decimals. Disabled configs carry no amount and are skipped.
+func (rl RateLimiterConfigFloatInput) ValidatePrecision(decimals uint8) error {
+	if !rl.IsEnabled {
+		return nil
+	}
+	for _, f := range []struct {
+		name  string
+		value float64
+	}{{"capacity", rl.Capacity}, {"rate", rl.Rate}} {
+		if math.IsNaN(f.value) || math.IsInf(f.value, 0) {
+			return fmt.Errorf("%s %v is not a finite number", f.name, f.value)
+		}
+		if n := utils.FractionalDigits(f.value); n > int(decimals) {
+			return fmt.Errorf("%s %v has %d decimal places but the token has only %d", f.name, f.value, n, decimals)
+		}
+	}
+	return nil
+}
+
 // MigrationMetadata carries programmatic metadata produced during auto-migrate discovery in
 // ConfigureTokensForTransfers. It is chain-agnostic: each family populates only the fields it
 // needs during an upgrade; others leave the struct zero.
@@ -353,6 +617,11 @@ type MigrationMetadata struct {
 	// LegacyPoolType is the contract type of the active pool being upgraded from.
 	// EVM uses this with LegacyPoolVersion for inbound rate limit decimal normalization.
 	LegacyPoolType string
+
+	// LegacyPoolAddress is the address of the active (TAR-registered) pool being
+	// upgraded from, as raw on-chain bytes. EVM uses it to consult a v1.5.0
+	// *AndProxy pool's getPreviousPool() when resolving the effective rate limits.
+	LegacyPoolAddress []byte
 
 	// LegacyRemotePools is the full set of remote pool addresses registered on the legacy active pool
 	// for this lane. EVM v2 uses this for upgrade cutover (inflight message protection).
@@ -492,19 +761,23 @@ type SetTokenTransferFeeSequenceInput struct {
 
 // TokenAdapterRegistry maintains a registry of TokenAdapters.
 type TokenAdapterRegistry struct {
-	tokenRefResolverReg         map[string]TokenRefResolver
-	tokenAdminRegistryReaderReg map[string]TokenAdminRegistryReader
-	tokenAdapterReg             map[tokenAdapterID]TokenAdapter
-	tokenRefResolverMu          sync.Mutex
-	tokenAdminRegistryReaderMu  sync.Mutex
-	tokenAdapterMu              sync.Mutex
+	tokenRefResolverReg          map[string]TokenRefResolver
+	tokenAdminRegistryReaderReg  map[string]TokenAdminRegistryReader
+	tokenAdminRegistryManagerReg map[string]TokenAdminRegistryManager
+	tokenAdapterReg              map[tokenAdapterID]TokenAdapter
+	tokenAdapterVersions         map[string][]*semver.Version // registered versions per chain family
+	tokenRefResolverMu           sync.Mutex
+	tokenAdminRegistryMu         sync.Mutex // guards both TAR maps, so a manager registration updates them together
+	tokenAdapterMu               sync.Mutex
 }
 
 func newTokenAdapterRegistry() *TokenAdapterRegistry {
 	return &TokenAdapterRegistry{
-		tokenRefResolverReg:         make(map[string]TokenRefResolver),
-		tokenAdminRegistryReaderReg: make(map[string]TokenAdminRegistryReader),
-		tokenAdapterReg:             make(map[tokenAdapterID]TokenAdapter),
+		tokenRefResolverReg:          make(map[string]TokenRefResolver),
+		tokenAdminRegistryReaderReg:  make(map[string]TokenAdminRegistryReader),
+		tokenAdminRegistryManagerReg: make(map[string]TokenAdminRegistryManager),
+		tokenAdapterReg:              make(map[tokenAdapterID]TokenAdapter),
+		tokenAdapterVersions:         make(map[string][]*semver.Version),
 	}
 }
 
@@ -526,20 +799,43 @@ func (r *TokenAdapterRegistry) GetTokenRefResolver(chainFamily string) (TokenRef
 }
 
 // RegisterTokenAdminRegistryReader registers a versionless TAR reader for the given chain family.
+// It is ignored when the family already has a reader, including one registered as a manager.
 func (r *TokenAdapterRegistry) RegisterTokenAdminRegistryReader(family string, reader TokenAdminRegistryReader) {
-	r.tokenAdminRegistryReaderMu.Lock()
-	defer r.tokenAdminRegistryReaderMu.Unlock()
+	r.tokenAdminRegistryMu.Lock()
+	defer r.tokenAdminRegistryMu.Unlock()
 	if _, exists := r.tokenAdminRegistryReaderReg[family]; !exists {
 		r.tokenAdminRegistryReaderReg[family] = reader
 	}
 }
 
-// GetTokenAdminRegistryReader retrieves a registered TokenAdminRegistryReader for the given chain family.
+// GetTokenAdminRegistryReader retrieves the TAR reader for the given chain family: its manager if
+// one is registered, otherwise its registered reader.
 func (r *TokenAdapterRegistry) GetTokenAdminRegistryReader(family string) (TokenAdminRegistryReader, bool) {
-	r.tokenAdminRegistryReaderMu.Lock()
-	defer r.tokenAdminRegistryReaderMu.Unlock()
+	r.tokenAdminRegistryMu.Lock()
+	defer r.tokenAdminRegistryMu.Unlock()
 	reader, ok := r.tokenAdminRegistryReaderReg[family]
 	return reader, ok
+}
+
+// RegisterTokenAdminRegistryManager registers a versionless TAR manager (reader + writer) for the
+// given chain family. The first manager registered for a family also becomes its reader, replacing
+// a reader-only registration, so reads and writes always go through the same implementation.
+func (r *TokenAdapterRegistry) RegisterTokenAdminRegistryManager(family string, manager TokenAdminRegistryManager) {
+	r.tokenAdminRegistryMu.Lock()
+	defer r.tokenAdminRegistryMu.Unlock()
+	if _, exists := r.tokenAdminRegistryManagerReg[family]; !exists {
+		r.tokenAdminRegistryManagerReg[family] = manager
+		r.tokenAdminRegistryReaderReg[family] = manager
+	}
+}
+
+// GetTokenAdminRegistryManager retrieves a registered TokenAdminRegistryManager for the given
+// chain family. A family registered only as a reader has none.
+func (r *TokenAdapterRegistry) GetTokenAdminRegistryManager(family string) (TokenAdminRegistryManager, bool) {
+	r.tokenAdminRegistryMu.Lock()
+	defer r.tokenAdminRegistryMu.Unlock()
+	manager, ok := r.tokenAdminRegistryManagerReg[family]
+	return manager, ok
 }
 
 // RegisterTokenAdapter allows chains to register their changeset logic.
@@ -553,6 +849,7 @@ func (r *TokenAdapterRegistry) RegisterTokenAdapter(chainFamily string, version 
 	defer r.tokenAdapterMu.Unlock()
 	if _, exists := r.tokenAdapterReg[id]; !exists {
 		r.tokenAdapterReg[id] = adapter
+		r.tokenAdapterVersions[chainFamily] = append(r.tokenAdapterVersions[chainFamily], version)
 	}
 }
 
@@ -563,10 +860,14 @@ func (r *TokenAdapterRegistry) GetTokenAdapter(chainFamily string, version *semv
 	if version == nil {
 		return nil, false
 	}
-	id := newTokenAdapterID(chainFamily, version)
 	r.tokenAdapterMu.Lock()
 	defer r.tokenAdapterMu.Unlock()
-	adapter, ok := r.tokenAdapterReg[id]
+	// Exact registration first, then the same major from 2.0.0 up (a 2.0.1 ref uses the 2.0.0 adapter).
+	registered, ok := utils.ResolveRegisteredVersion(r.tokenAdapterVersions[chainFamily], version)
+	if !ok {
+		return nil, false
+	}
+	adapter, ok := r.tokenAdapterReg[newTokenAdapterID(chainFamily, registered)]
 	return adapter, ok
 }
 

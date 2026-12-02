@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -17,8 +18,6 @@ import (
 	erc20_ops "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/operations/erc20"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/operations/type_and_version"
 	tar_ops "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_5_0/operations/token_admin_registry"
-	lrtp_ops_v161 "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_6_1/operations/lock_release_token_pool"
-	siloed_ops_v161 "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_6_1/operations/siloed_lock_release_token_pool"
 	lockbox_ops "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/erc20_lock_box"
 	lrtp_ops_v170 "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/lock_release_token_pool"
 	siloed_lrtp_ops_v170 "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/siloed_lock_release_token_pool"
@@ -29,32 +28,39 @@ import (
 	evm_contract "github.com/smartcontractkit/chainlink-deployments-framework/chain/evm/operations/contract"
 )
 
-var MigrateLockReleasePoolLiquidity = cldf_ops.NewSequence(
-	"migrate-lock-release-pool-liquidity",
+// MigrateLockReleasePoolLiquiditySink is the SINK half of a lock-release liquidity migration. It funds
+// a v2.0.0 lockbox-based pool's lockbox(es) from the timelock with the amounts a version-specific
+// SOURCE already extracted (see tokens.TokenAdapter.MigrateLockReleasePoolLiquiditySequence). It never
+// reads the old pool or computes basis points: Amount (non-siloed) or SiloExactAmounts/
+// UnsiloedExactAmount (siloed) carry the resolved amounts.
+var MigrateLockReleasePoolLiquiditySink = cldf_ops.NewSequence(
+	"migrate-lock-release-pool-liquidity-sink",
 	semver.MustParse("2.0.0"),
-	"Migrates liquidity from a legacy LockReleaseTokenPool (v1.5.1/v1.6.1) to a v2.0 lockbox-based pool",
+	"Funds a v2.0.0 lockbox-based pool's lockbox(es) from the timelock with liquidity extracted by a source",
 	func(b cldf_ops.Bundle, chains chain.BlockChains, input tokens.MigrateLockReleasePoolLiquidityInput) (sequences.OnChainOutput, error) {
 		evmChain, ok := chains.EVMChains()[input.ChainSelector]
 		if !ok {
 			return sequences.OnChainOutput{}, fmt.Errorf("chain with selector %d not found", input.ChainSelector)
 		}
-
-		if err := validateMigrationInput(input); err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("invalid migration input: %w", err)
+		if err := validateSinkInput(input); err != nil {
+			return sequences.OnChainOutput{}, fmt.Errorf("invalid sink input: %w", err)
 		}
 
-		oldPoolAddr := common.HexToAddress(input.OldPoolAddress)
 		newPoolAddr := common.HexToAddress(input.NewPoolAddress)
 		timelockAddr := common.HexToAddress(input.TimelockAddress)
 
-		tvReport, err := cldf_ops.ExecuteOperation(b, type_and_version.GetTypeAndVersion, evmChain, evm_contract.FunctionInput[struct{}]{
+		newTVReport, err := cldf_ops.ExecuteOperation(b, type_and_version.GetTypeAndVersion, evmChain, evm_contract.FunctionInput[struct{}]{
 			ChainSelector: input.ChainSelector,
-			Address:       oldPoolAddr,
+			Address:       newPoolAddr,
 		})
 		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to get typeAndVersion from old pool %s: %w", oldPoolAddr, err)
+			return sequences.OnChainOutput{}, fmt.Errorf("failed to get typeAndVersion from new pool %s: %w", newPoolAddr, err)
 		}
-		oldPoolType := string(tvReport.Output.Type)
+		if !utils.IsLockReleasePoolType(string(newTVReport.Output.Type)) || !newTVReport.Output.Version.Equal(utils.Version_2_0_0) {
+			return sequences.OnChainOutput{}, fmt.Errorf(
+				"new pool %s is a %s %s, not a %s lock-release pool; the migration destination must be a v2.0.0 lockbox-based pool",
+				newPoolAddr, newTVReport.Output.Type, newTVReport.Output.Version, utils.Version_2_0_0)
+		}
 
 		tokenReport, err := cldf_ops.ExecuteOperation(b, token_pool_ops.GetToken, evmChain, evm_contract.FunctionInput[struct{}]{
 			ChainSelector: input.ChainSelector,
@@ -65,41 +71,53 @@ var MigrateLockReleasePoolLiquidity = cldf_ops.NewSequence(
 		}
 		tokenAddr := tokenReport.Output
 
-		// Only the generic siloed lock-release pool is handled here. A substring match on "Siloed"
-		// would also catch SiloedUSDCTokenPool, which migrates through the CCTP hybrid path instead.
-		isSiloed := oldPoolType == utils.SiloedLockReleaseTokenPool.String()
-
-		if isSiloed {
-			if input.Amount != nil {
-				return sequences.OnChainOutput{}, fmt.Errorf("siloed pools only support BasisPoints, not exact Amount")
+		// The setPool step uses the caller-supplied TokenRef, which is not otherwise tied to the
+		// pools. TokenAdminRegistry.setPool would reject a pool that does not support the token
+		// (InvalidTokenPoolToken), but the extraction, funding, and setPool writes are merged into
+		// one batch, so that revert would take the whole batch down at timelock execution and leave
+		// a dead proposal. Fail at plan time instead.
+		if input.SetPoolConfig != nil {
+			if setPoolToken := common.HexToAddress(input.SetPoolConfig.TokenAddress); setPoolToken != tokenAddr {
+				return sequences.OnChainOutput{}, fmt.Errorf(
+					"SetPoolConfig.TokenAddress %s does not match the token managed by the pools %s; setPool would revert with InvalidTokenPoolToken and take the whole migration batch with it",
+					setPoolToken, tokenAddr,
+				)
 			}
-			return migrateSiloedPool(b, evmChain, input, oldPoolAddr, newPoolAddr, tokenAddr, timelockAddr)
 		}
-		return migrateUnsiloedPool(b, evmChain, input, oldPoolAddr, newPoolAddr, tokenAddr, timelockAddr)
+
+		// The resolved amounts must match the new pool's shape; otherwise the extracted liquidity would
+		// have no lockbox to land in.
+		if string(newTVReport.Output.Type) == utils.SiloedLockReleaseTokenPool.String() {
+			if input.Amount != nil {
+				return sequences.OnChainOutput{}, fmt.Errorf(
+					"new pool %s is siloed but the resolved amounts are non-siloed; a siloed pool must be funded per silo", newPoolAddr)
+			}
+			return fundSiloedPool(b, evmChain, input, newPoolAddr, tokenAddr, timelockAddr)
+		}
+		if input.Amount == nil {
+			return sequences.OnChainOutput{}, fmt.Errorf(
+				"new pool %s is not siloed but the resolved amounts are per silo; a non-siloed pool must be funded with a single amount", newPoolAddr)
+		}
+		return fundUnsiloedPool(b, evmChain, input, newPoolAddr, tokenAddr, timelockAddr)
 	},
 )
 
-func validateMigrationInput(input tokens.MigrateLockReleasePoolLiquidityInput) error {
-	if input.Amount != nil && input.BasisPoints != nil {
-		return fmt.Errorf("Amount and BasisPoints are mutually exclusive")
-	}
-	if input.Amount == nil && input.BasisPoints == nil {
-		return fmt.Errorf("one of Amount or BasisPoints must be provided")
-	}
-	if input.BasisPoints != nil {
-		bp := *input.BasisPoints
-		if bp == 0 || bp > 10000 {
-			return fmt.Errorf("BasisPoints must be between 1 and 10000, got %d", bp)
-		}
-	}
-	if input.Amount != nil && input.Amount.Sign() <= 0 {
-		return fmt.Errorf("Amount must be positive")
-	}
-	if input.OldPoolAddress == "" || input.NewPoolAddress == "" {
-		return fmt.Errorf("OldPoolAddress and NewPoolAddress must be provided")
+// validateSinkInput checks that the caller passed the addresses and the amounts a source resolved.
+func validateSinkInput(input tokens.MigrateLockReleasePoolLiquidityInput) error {
+	if input.NewPoolAddress == "" {
+		return errors.New("NewPoolAddress must be provided")
 	}
 	if input.TimelockAddress == "" {
-		return fmt.Errorf("TimelockAddress must be provided")
+		return errors.New("TimelockAddress must be provided")
+	}
+	if input.Amount == nil && len(input.SiloExactAmounts) == 0 && input.UnsiloedExactAmount == nil {
+		return errors.New("resolved amounts must be provided: Amount, or SiloExactAmounts/UnsiloedExactAmount")
+	}
+	if input.Amount != nil && (len(input.SiloExactAmounts) > 0 || input.UnsiloedExactAmount != nil) {
+		return errors.New("Amount is mutually exclusive with SiloExactAmounts/UnsiloedExactAmount")
+	}
+	if input.BasisPoints != nil {
+		return errors.New("BasisPoints must be resolved to an amount by the source")
 	}
 	return nil
 }
@@ -145,26 +163,18 @@ func sortedAddresses(set map[common.Address]bool) []common.Address {
 	return out
 }
 
-func computeAmount(balance *big.Int, input tokens.MigrateLockReleasePoolLiquidityInput) *big.Int {
-	if input.Amount != nil {
-		return new(big.Int).Set(input.Amount)
-	}
-	bp := *input.BasisPoints
-	if bp == 10000 {
-		return new(big.Int).Set(balance)
-	}
-	amount := new(big.Int).Mul(balance, big.NewInt(int64(bp)))
-	return amount.Div(amount, big.NewInt(10000))
-}
-
-func migrateUnsiloedPool(
+func fundUnsiloedPool(
 	b cldf_ops.Bundle,
 	evmChain evm.Chain,
 	input tokens.MigrateLockReleasePoolLiquidityInput,
-	oldPoolAddr, newPoolAddr, tokenAddr, timelockAddr common.Address,
+	newPoolAddr, tokenAddr, timelockAddr common.Address,
 ) (sequences.OnChainOutput, error) {
 	chainSel := input.ChainSelector
 	var ops []evm_contract.WriteOutput
+
+	if input.Amount.Sign() <= 0 {
+		return sequences.OnChainOutput{}, fmt.Errorf("resolved migration amount must be positive, got %s", input.Amount)
+	}
 
 	lockboxReport, err := cldf_ops.ExecuteOperation(b, lrtp_ops_v170.GetLockBox, evmChain, evm_contract.FunctionInput[struct{}]{
 		ChainSelector: chainSel,
@@ -173,54 +183,11 @@ func migrateUnsiloedPool(
 	if err != nil {
 		return sequences.OnChainOutput{}, fmt.Errorf("failed to get lockbox from new pool %s: %w", newPoolAddr, err)
 	}
-	lockboxAddr := lockboxReport.Output
 
-	balanceReport, err := cldf_ops.ExecuteOperation(b, erc20_ops.BalanceOf, evmChain, evm_contract.FunctionInput[common.Address]{
-		ChainSelector: chainSel,
-		Address:       tokenAddr,
-		Args:          oldPoolAddr,
-	})
-	if err != nil {
-		return sequences.OnChainOutput{}, fmt.Errorf("failed to get balance of old pool %s: %w", oldPoolAddr, err)
-	}
-	balance := balanceReport.Output
-
-	amount := computeAmount(balance, input)
-	if amount.Sign() == 0 {
-		return sequences.OnChainOutput{}, fmt.Errorf("computed migration amount is zero")
-	}
-	if amount.Cmp(balance) > 0 {
-		return sequences.OnChainOutput{}, fmt.Errorf("migration amount %s exceeds old pool balance %s", amount, balance)
-	}
-
-	rebalancerReport, err := cldf_ops.ExecuteOperation(b, lrtp_ops_v161.GetRebalancer, evmChain, evm_contract.FunctionInput[struct{}]{
-		ChainSelector: chainSel,
-		Address:       oldPoolAddr,
-	})
-	if err != nil {
-		return sequences.OnChainOutput{}, fmt.Errorf("failed to get rebalancer from old pool %s: %w", oldPoolAddr, err)
-	}
-	originalRebalancer := rebalancerReport.Output
-
-	ops, err = appendSetRebalancerAndWithdraw(b, evmChain, chainSel, oldPoolAddr, timelockAddr, amount, ops)
+	ops, err = appendFundingOps(b, evmChain, chainSel, lockboxReport.Output, tokenAddr, timelockAddr, input.Amount, 0, input.UsePlainTransfer, ops)
 	if err != nil {
 		return sequences.OnChainOutput{}, err
 	}
-
-	ops, err = appendFundingOps(b, evmChain, chainSel, lockboxAddr, tokenAddr, timelockAddr, amount, 0, input.UsePlainTransfer, ops)
-	if err != nil {
-		return sequences.OnChainOutput{}, err
-	}
-
-	restoreRebalancerReport, err := cldf_ops.ExecuteOperation(b, lrtp_ops_v161.SetRebalancer, evmChain, evm_contract.FunctionInput[common.Address]{
-		ChainSelector: chainSel,
-		Address:       oldPoolAddr,
-		Args:          originalRebalancer,
-	})
-	if err != nil {
-		return sequences.OnChainOutput{}, fmt.Errorf("failed to restore rebalancer on old pool %s: %w", oldPoolAddr, err)
-	}
-	ops = append(ops, restoreRebalancerReport.Output)
 
 	if input.SetPoolConfig != nil {
 		ops, err = appendSetPool(b, evmChain, chainSel, input.SetPoolConfig, newPoolAddr, ops)
@@ -239,23 +206,14 @@ func migrateUnsiloedPool(
 	}, nil
 }
 
-func migrateSiloedPool(
+func fundSiloedPool(
 	b cldf_ops.Bundle,
 	evmChain evm.Chain,
 	input tokens.MigrateLockReleasePoolLiquidityInput,
-	oldPoolAddr, newPoolAddr, tokenAddr, timelockAddr common.Address,
+	newPoolAddr, tokenAddr, timelockAddr common.Address,
 ) (sequences.OnChainOutput, error) {
 	chainSel := input.ChainSelector
 	var ops []evm_contract.WriteOutput
-
-	chainsReport, err := cldf_ops.ExecuteOperation(b, siloed_ops_v161.GetSupportedChains, evmChain, evm_contract.FunctionInput[struct{}]{
-		ChainSelector: chainSel,
-		Address:       oldPoolAddr,
-	})
-	if err != nil {
-		return sequences.OnChainOutput{}, fmt.Errorf("failed to get supported chains from old siloed pool %s: %w", oldPoolAddr, err)
-	}
-	supportedChains := chainsReport.Output
 
 	lockboxConfigsReport, err := cldf_ops.ExecuteOperation(b, siloed_lrtp_ops_v170.GetAllLockBoxConfigs, evmChain, evm_contract.FunctionInput[struct{}]{
 		ChainSelector: chainSel,
@@ -275,219 +233,55 @@ func migrateSiloedPool(
 		configuredLockBoxes[config.LockBox] = true
 	}
 
-	// Resolve the destination for the unsiloed (shared) balance up front, so a missing or wrong
-	// address fails before any write is emitted rather than partway through the batch.
 	unsiloedLockBox, err := resolveUnsiloedLockBox(input.UnsiloedLockBoxAddress, configuredLockBoxes, newPoolAddr)
 	if err != nil {
 		return sequences.OnChainOutput{}, err
 	}
 
-	// Resolve which of the old pool's chains are siloed once; used both for the coverage check below
-	// and for the rebalancer handover further down.
-	isSiloedByChain := make(map[uint64]bool, len(supportedChains))
-	for _, remoteChain := range supportedChains {
-		isSiloedReport, err := cldf_ops.ExecuteOperation(b, siloed_ops_v161.IsSiloed, evmChain, evm_contract.FunctionInput[uint64]{
-			ChainSelector: chainSel,
-			Address:       oldPoolAddr,
-			Args:          remoteChain,
-		})
-		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to check if chain %d is siloed on old pool %s: %w", remoteChain, oldPoolAddr, err)
-		}
-		isSiloedByChain[remoteChain] = isSiloedReport.Output
+	unsiloedAmount := input.UnsiloedExactAmount
+	if unsiloedAmount == nil {
+		unsiloedAmount = big.NewInt(0)
+	}
+	if unsiloedAmount.Sign() > 0 && unsiloedLockBox == (common.Address{}) {
+		return sequences.OnChainOutput{}, fmt.Errorf(
+			"%s unsiloed liquidity is being migrated but UnsiloedLockBoxAddress was not set; "+
+				"the shared balance backs the pool's non-siloed chains and its destination cannot be inferred - "+
+				"set it to the lockbox serving those chains on new pool %s",
+			unsiloedAmount, newPoolAddr,
+		)
 	}
 
-	// Check lockbox coverage before emitting any writes. Without this the batch is built chain by
-	// chain and a gap surfaces partway through - after the rebalancer has already been repointed at
-	// the timelock - leaving the engineer to work out which silo was missing.
+	// Check every silo has a lockbox before emitting any write.
 	var chainsWithoutLockBox []uint64
-	for _, remoteChain := range supportedChains {
-		if !isSiloedByChain[remoteChain] {
-			continue
-		}
-		if _, ok := lockboxByChain[remoteChain]; !ok {
-			chainsWithoutLockBox = append(chainsWithoutLockBox, remoteChain)
+	for _, sa := range input.SiloExactAmounts {
+		if _, ok := lockboxByChain[sa.ChainSelector]; !ok {
+			chainsWithoutLockBox = append(chainsWithoutLockBox, sa.ChainSelector)
 		}
 	}
 	if len(chainsWithoutLockBox) > 0 {
 		slices.Sort(chainsWithoutLockBox)
 		return sequences.OnChainOutput{}, fmt.Errorf(
-			"new siloed pool %s has no lockbox configured for siloed chains %v of old pool %s; the new pool's lockBoxGroups must cover every siloed chain being migrated",
-			newPoolAddr, chainsWithoutLockBox, oldPoolAddr,
+			"new siloed pool %s has no lockbox configured for siloed chains %v; the new pool's lockBoxGroups must cover every siloed chain being migrated",
+			newPoolAddr, chainsWithoutLockBox,
 		)
 	}
 
-	// Read the shared balance here, for the same reason as the coverage check above: a missing
-	// destination must surface before the rebalancer is repointed at the timelock, not once the
-	// silos have already been drained.
-	unsiloedReport, err := cldf_ops.ExecuteOperation(b, siloed_ops_v161.GetUnsiloedLiquidity, evmChain, evm_contract.FunctionInput[struct{}]{
-		ChainSelector: chainSel,
-		Address:       oldPoolAddr,
-	})
-	if err != nil {
-		return sequences.OnChainOutput{}, fmt.Errorf("failed to get unsiloed liquidity from old pool %s: %w", oldPoolAddr, err)
-	}
-
-	unsiloedAmount := computeAmount(unsiloedReport.Output, input)
-	if unsiloedAmount.Sign() > 0 && unsiloedLockBox == (common.Address{}) {
-		return sequences.OnChainOutput{}, fmt.Errorf(
-			"old pool %s holds %s unsiloed liquidity to migrate but UnsiloedLockBoxAddress was not set; "+
-				"the shared balance backs the pool's non-siloed chains and its destination cannot be inferred - "+
-				"set it to the lockbox serving those chains on new pool %s",
-			oldPoolAddr, unsiloedAmount, newPoolAddr,
-		)
-	}
-
-	rebalancerReport, err := cldf_ops.ExecuteOperation(b, siloed_ops_v161.GetRebalancer, evmChain, evm_contract.FunctionInput[struct{}]{
-		ChainSelector: chainSel,
-		Address:       oldPoolAddr,
-	})
-	if err != nil {
-		return sequences.OnChainOutput{}, fmt.Errorf("failed to get unsiloed rebalancer from old pool %s: %w", oldPoolAddr, err)
-	}
-	originalUnsiloedRebalancer := rebalancerReport.Output
-
-	setRebalancerReport, err := cldf_ops.ExecuteOperation(b, siloed_ops_v161.SetRebalancer, evmChain, evm_contract.FunctionInput[common.Address]{
-		ChainSelector: chainSel,
-		Address:       oldPoolAddr,
-		Args:          timelockAddr,
-	})
-	if err != nil {
-		return sequences.OnChainOutput{}, fmt.Errorf("failed to set unsiloed rebalancer on old pool %s: %w", oldPoolAddr, err)
-	}
-	ops = append(ops, setRebalancerReport.Output)
-
-	type chainRebalancerInfo struct {
-		chainSelector      uint64
-		originalRebalancer common.Address
-		isSiloed           bool
-	}
-	var siloInfos []chainRebalancerInfo
-
-	for _, remoteChain := range supportedChains {
-		if isSiloedByChain[remoteChain] {
-			chainRebalancerReport, err := cldf_ops.ExecuteOperation(b, siloed_ops_v161.GetChainRebalancer, evmChain, evm_contract.FunctionInput[uint64]{
-				ChainSelector: chainSel,
-				Address:       oldPoolAddr,
-				Args:          remoteChain,
-			})
-			if err != nil {
-				return sequences.OnChainOutput{}, fmt.Errorf("failed to get chain rebalancer for chain %d: %w", remoteChain, err)
-			}
-
-			setSiloReport, err := cldf_ops.ExecuteOperation(b, siloed_ops_v161.SetSiloRebalancer, evmChain, evm_contract.FunctionInput[siloed_ops_v161.SetSiloRebalancerArgs]{
-				ChainSelector: chainSel,
-				Address:       oldPoolAddr,
-				Args: siloed_ops_v161.SetSiloRebalancerArgs{
-					RemoteChainSelector: remoteChain,
-					NewRebalancer:       timelockAddr,
-				},
-			})
-			if err != nil {
-				return sequences.OnChainOutput{}, fmt.Errorf("failed to set silo rebalancer for chain %d: %w", remoteChain, err)
-			}
-			ops = append(ops, setSiloReport.Output)
-
-			siloInfos = append(siloInfos, chainRebalancerInfo{
-				chainSelector:      remoteChain,
-				originalRebalancer: chainRebalancerReport.Output,
-				isSiloed:           true,
-			})
-		} else {
-			siloInfos = append(siloInfos, chainRebalancerInfo{
-				chainSelector: remoteChain,
-				isSiloed:      false,
-			})
-		}
-	}
-
-	for _, info := range siloInfos {
-		if !info.isSiloed {
+	for _, sa := range input.SiloExactAmounts {
+		if sa.Amount == nil || sa.Amount.Sign() == 0 {
 			continue
 		}
-
-		lockbox, ok := lockboxByChain[info.chainSelector]
-		if !ok {
-			return sequences.OnChainOutput{}, fmt.Errorf("no lockbox configured for chain %d on new siloed pool", info.chainSelector)
-		}
-
-		availableReport, err := cldf_ops.ExecuteOperation(b, siloed_ops_v161.GetAvailableTokens, evmChain, evm_contract.FunctionInput[uint64]{
-			ChainSelector: chainSel,
-			Address:       oldPoolAddr,
-			Args:          info.chainSelector,
-		})
+		ops, err = appendFundingOps(b, evmChain, chainSel, lockboxByChain[sa.ChainSelector], tokenAddr, timelockAddr, sa.Amount, sa.ChainSelector, input.UsePlainTransfer, ops)
 		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to get available tokens for chain %d: %w", info.chainSelector, err)
-		}
-
-		siloBalance := availableReport.Output
-		siloAmount := computeAmount(siloBalance, input)
-		if siloAmount.Sign() == 0 {
-			continue
-		}
-
-		withdrawReport, err := cldf_ops.ExecuteOperation(b, siloed_ops_v161.WithdrawSiloedLiquidity, evmChain, evm_contract.FunctionInput[siloed_ops_v161.WithdrawSiloedLiquidityArgs]{
-			ChainSelector: chainSel,
-			Address:       oldPoolAddr,
-			Args: siloed_ops_v161.WithdrawSiloedLiquidityArgs{
-				RemoteChainSelector: info.chainSelector,
-				Amount:              siloAmount,
-			},
-		})
-		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to withdraw siloed liquidity for chain %d: %w", info.chainSelector, err)
-		}
-		ops = append(ops, withdrawReport.Output)
-
-		ops, err = appendFundingOps(b, evmChain, chainSel, lockbox, tokenAddr, timelockAddr, siloAmount, info.chainSelector, input.UsePlainTransfer, ops)
-		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to build funding ops for siloed chain %d: %w", info.chainSelector, err)
+			return sequences.OnChainOutput{}, fmt.Errorf("failed to build funding ops for siloed chain %d: %w", sa.ChainSelector, err)
 		}
 	}
 
 	if unsiloedAmount.Sign() > 0 {
-		withdrawUnsiloedReport, err := cldf_ops.ExecuteOperation(b, siloed_ops_v161.WithdrawLiquidity, evmChain, evm_contract.FunctionInput[*big.Int]{
-			ChainSelector: chainSel,
-			Address:       oldPoolAddr,
-			Args:          unsiloedAmount,
-		})
-		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to withdraw unsiloed liquidity: %w", err)
-		}
-		ops = append(ops, withdrawUnsiloedReport.Output)
-
 		ops, err = appendFundingOps(b, evmChain, chainSel, unsiloedLockBox, tokenAddr, timelockAddr, unsiloedAmount, 0, input.UsePlainTransfer, ops)
 		if err != nil {
 			return sequences.OnChainOutput{}, fmt.Errorf("failed to build funding ops for unsiloed liquidity: %w", err)
 		}
 	}
-
-	for _, info := range siloInfos {
-		if info.isSiloed {
-			restoreReport, err := cldf_ops.ExecuteOperation(b, siloed_ops_v161.SetSiloRebalancer, evmChain, evm_contract.FunctionInput[siloed_ops_v161.SetSiloRebalancerArgs]{
-				ChainSelector: chainSel,
-				Address:       oldPoolAddr,
-				Args: siloed_ops_v161.SetSiloRebalancerArgs{
-					RemoteChainSelector: info.chainSelector,
-					NewRebalancer:       info.originalRebalancer,
-				},
-			})
-			if err != nil {
-				return sequences.OnChainOutput{}, fmt.Errorf("failed to restore silo rebalancer for chain %d: %w", info.chainSelector, err)
-			}
-			ops = append(ops, restoreReport.Output)
-		}
-	}
-
-	restoreUnsiloedReport, err := cldf_ops.ExecuteOperation(b, siloed_ops_v161.SetRebalancer, evmChain, evm_contract.FunctionInput[common.Address]{
-		ChainSelector: chainSel,
-		Address:       oldPoolAddr,
-		Args:          originalUnsiloedRebalancer,
-	})
-	if err != nil {
-		return sequences.OnChainOutput{}, fmt.Errorf("failed to restore unsiloed rebalancer: %w", err)
-	}
-	ops = append(ops, restoreUnsiloedReport.Output)
 
 	if input.SetPoolConfig != nil {
 		ops, err = appendSetPool(b, evmChain, chainSel, input.SetPoolConfig, newPoolAddr, ops)
@@ -504,37 +298,6 @@ func migrateSiloedPool(
 	return sequences.OnChainOutput{
 		BatchOps: []mcms_types.BatchOperation{batchOp},
 	}, nil
-}
-
-func appendSetRebalancerAndWithdraw(
-	b cldf_ops.Bundle,
-	evmChain evm.Chain,
-	chainSel uint64,
-	oldPoolAddr, timelockAddr common.Address,
-	amount *big.Int,
-	ops []evm_contract.WriteOutput,
-) ([]evm_contract.WriteOutput, error) {
-	setRebalancerReport, err := cldf_ops.ExecuteOperation(b, lrtp_ops_v161.SetRebalancer, evmChain, evm_contract.FunctionInput[common.Address]{
-		ChainSelector: chainSel,
-		Address:       oldPoolAddr,
-		Args:          timelockAddr,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to set rebalancer on old pool %s: %w", oldPoolAddr, err)
-	}
-	ops = append(ops, setRebalancerReport.Output)
-
-	withdrawReport, err := cldf_ops.ExecuteOperation(b, lrtp_ops_v161.WithdrawLiquidity, evmChain, evm_contract.FunctionInput[*big.Int]{
-		ChainSelector: chainSel,
-		Address:       oldPoolAddr,
-		Args:          amount,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to withdraw liquidity from old pool %s: %w", oldPoolAddr, err)
-	}
-	ops = append(ops, withdrawReport.Output)
-
-	return ops, nil
 }
 
 // appendFundingOps appends the operations that fund the new pool's lockbox with migrated

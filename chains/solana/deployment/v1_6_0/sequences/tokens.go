@@ -1,21 +1,25 @@
 package sequences
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
+	"slices"
 	"strings"
 
 	bin "github.com/gagliardetto/binary"
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/rpc"
-	chain_selectors "github.com/smartcontractkit/chain-selectors"
 
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/utils"
 	routerops "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/operations/router"
 	tokenpoolops "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/operations/token_pools"
 	tokensops "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/operations/tokens"
-	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_0/burnmint_token_pool"
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/burnmint_token_pool"
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/utils/common"
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/utils/state"
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/utils/tokens"
 	deployapi "github.com/smartcontractkit/chainlink-ccip/deployment/deploy"
 	tokenapi "github.com/smartcontractkit/chainlink-ccip/deployment/tokens"
@@ -74,7 +78,12 @@ func (a *SolanaAdapter) ConfigureTokenForTransfersSequence() *cldf_ops.Sequence[
 			result.Addresses = append(result.Addresses, rtarOut.Output.Addresses...)
 			pendingSigner := rtarOut.Output.PendingSigner
 
-			timelockSigner := utils.GetTimelockSignerPDA(addrs, chain.Selector, common_utils.CLLQualifier)
+			// a chain without MCMS has no timelock signer, so nothing can match it
+			timelockSigner, err := utils.GetTimelockSignerPDA(addrs, chain.Selector, common_utils.CLLQualifier)
+			hasTimelock := err == nil
+			if err != nil && !errors.Is(err, utils.ErrMCMSInstanceNotFound) {
+				return sequences.OnChainOutput{}, fmt.Errorf("failed to resolve timelock signer: %w", err)
+			}
 			tokenMintPK := solana.MustPublicKeyFromBase58(tokenAddr.Address)
 			deployerPK := chain.DeployerKey.PublicKey()
 			routerPK := solana.PublicKeyFromBytes(routerAddr)
@@ -86,7 +95,7 @@ func (a *SolanaAdapter) ConfigureTokenForTransfersSequence() *cldf_ops.Sequence[
 			// to bugs since it is operating on an incomplete snapshot. The switch statement below should
 			// account for this case and cover the non-batch case as well.
 			hasMCMSProposal := len(rtarOut.Output.ProposalInstructions) > 0 && len(rtarOut.Output.BatchOps) > 0
-			isTimelockPendingAdmin := pendingSigner == timelockSigner
+			isTimelockPendingAdmin := hasTimelock && pendingSigner == timelockSigner
 			isDeployerPendingAdmin := pendingSigner == deployerPK
 			switch {
 			// Case 1: the RegisterTokenAdminRegistry changes are already confirmed on-chain and require
@@ -330,6 +339,9 @@ func (a *SolanaAdapter) ManualRegistration() *cldf_ops.Sequence[tokenapi.ManualR
 			if !ok {
 				return sequences.OnChainOutput{}, fmt.Errorf("chain with selector %d not defined", input.ChainSelector)
 			}
+			if input.SVMExtraArgs != nil && input.SVMExtraArgs.TransferMintAuthority && len(input.SVMExtraArgs.CustomerMintAuthorities) == 0 {
+				return sequences.OnChainOutput{}, errors.New("transfer mint authority is set to true but no customer mint authorities are provided")
+			}
 
 			// NOTE: we only need token metadata if we're creating a token multisig. If we
 			// don't need to create one, then we can avoid sending extraneous RPC calls to
@@ -368,6 +380,34 @@ func (a *SolanaAdapter) ManualRegistration() *cldf_ops.Sequence[tokenapi.ManualR
 				tokenMint = solana.MustPublicKeyFromBase58(tokRef.Address)
 				tokenSymb = tokRef.Qualifier
 				tokenProg = tokProgramID
+			}
+
+			// Validate a requested mint authority transfer before any side-effecting
+			// operation (registry registration, pool init/ownership, multisig creation),
+			// so an invalid request errors out without partially applying registration.
+			if input.SVMExtraArgs != nil && input.SVMExtraArgs.TransferMintAuthority {
+				poolRef, err := datastore_utils.FindAndFormatRef(input.ExistingDataStore, input.TokenPoolRef, chain.Selector, datastore_utils.FullRef)
+				if err != nil {
+					return sequences.OnChainOutput{}, fmt.Errorf("failed to find token pool address using the specified reference (%+v): %w", input.TokenPoolRef, err)
+				}
+				poolPubkey, err := solana.PublicKeyFromBase58(poolRef.Address)
+				if err != nil {
+					return sequences.OnChainOutput{}, fmt.Errorf("failed to parse token pool address '%s' as a Solana public key: %w", poolRef.Address, err)
+				}
+				if poolRef.Type.String() != common_utils.BurnMintTokenPool.String() {
+					return sequences.OnChainOutput{}, fmt.Errorf("transfer mint authority is only supported for BurnMint token pools, but got pool type '%s'", poolRef.Type.String())
+				}
+				authority, err := utils.GetUpgradeAuthority(chain.Client, poolPubkey)
+				if err != nil {
+					return sequences.OnChainOutput{}, fmt.Errorf("failed to get upgrade authority for token pool: %w", err)
+				}
+				if authority == (solana.PublicKey{}) {
+					return sequences.OnChainOutput{}, errors.New("transfer mint authority requires an upgradable BurnMint token pool, but it is immutable (no upgrade authority); cannot transfer mint authority")
+				}
+				poolSigner, _ := tokens.TokenPoolSignerAddress(tokenMint, poolPubkey)
+				if currentMintAuthority := utils.GetTokenMintAuthority(chain, tokenMint); currentMintAuthority != poolSigner {
+					return sequences.OnChainOutput{}, fmt.Errorf("transfer mint authority requires the token mint authority to be the pool signer PDA, but got %s; refusing to create an orphan multisig", currentMintAuthority)
+				}
 			}
 
 			routerAddr, err := a.GetRouterAddress(input.ExistingDataStore, chain.Selector)
@@ -458,15 +498,19 @@ func (a *SolanaAdapter) ManualRegistration() *cldf_ops.Sequence[tokenapi.ManualR
 			/////////////////////////////
 
 			if needTokenMultisig {
-				tokenPool, err := datastore_utils.FindAndFormatRef(input.ExistingDataStore, input.TokenPoolRef, chain.Selector, utils.ToAddress)
+				tokenPool, err := datastore_utils.FindAndFormatRef(input.ExistingDataStore, input.TokenPoolRef, chain.Selector, datastore_utils.FullRef)
 				if err != nil {
 					return sequences.OnChainOutput{}, fmt.Errorf("failed to find token pool address using the specified reference (%+v): %w", input.TokenPoolRef, err)
+				}
+				poolPubkey, err := solana.PublicKeyFromBase58(tokenPool.Address)
+				if err != nil {
+					return sequences.OnChainOutput{}, fmt.Errorf("failed to parse token pool address '%s' as a Solana public key: %w", tokenPool.Address, err)
 				}
 
 				// The multisig will be used as the mint authority (or owner) depending on the pool flow.
 				// We include the TokenPoolSigner PDA as one of the multisig signers so the Token Pool Program
 				// can "sign" via PDA seeds when it needs to act (PDA signing).
-				poolSigner, _ := tokens.TokenPoolSignerAddress(tokenMint, tokenPool)
+				poolSigner, _ := tokens.TokenPoolSignerAddress(tokenMint, poolPubkey)
 				signers := make([]solana.PublicKey, 0, 1+len(input.SVMExtraArgs.CustomerMintAuthorities))
 				signers = append(signers, poolSigner)
 
@@ -507,6 +551,20 @@ func (a *SolanaAdapter) ManualRegistration() *cldf_ops.Sequence[tokenapi.ManualR
 				})
 				if err != nil {
 					return sequences.OnChainOutput{}, fmt.Errorf("failed to extend token pool lookup table with multisig: %w", err)
+				}
+
+				if input.SVMExtraArgs.TransferMintAuthority {
+					transferAuthorityBurnMintReport, err := cldf_ops.ExecuteOperation(b, tokenpoolops.TransferMintAuthorityBurnMint, chain, tokenpoolops.Params{
+						TokenPool:        poolPubkey,
+						TokenMint:        tokenMint,
+						TokenProgramID:   tokenProg,
+						NewMintAuthority: msigPubkey,
+					})
+					if err != nil {
+						return sequences.OnChainOutput{}, fmt.Errorf("failed to transfer mint authority: %w", err)
+					}
+					result.Addresses = append(result.Addresses, transferAuthorityBurnMintReport.Output.Addresses...)
+					result.BatchOps = append(result.BatchOps, transferAuthorityBurnMintReport.Output.BatchOps...)
 				}
 			}
 
@@ -599,17 +657,69 @@ func (a *SolanaAdapter) SetTokenPoolRateLimits() *cldf_ops.Sequence[tokenapi.TPR
 	)
 }
 
-var _ tokenapi.TokenPoolAdminAdapter = (*SolanaAdapter)(nil)
-var _ tokenapi.RemotePoolRemover = (*SolanaAdapter)(nil)
+var (
+	_ tokenapi.TokenPoolDynamicConfigAdapter = (*SolanaAdapter)(nil)
+	_ tokenapi.RemotePoolRemover             = (*SolanaAdapter)(nil)
+	_ tokenapi.RemoteChainConfigRemover      = (*SolanaAdapter)(nil)
+	_ tokenapi.TokenPoolMigrator             = (*SolanaAdapter)(nil)
+	_ tokenapi.TokenPoolOwnershipChecker     = (*SolanaAdapter)(nil)
+)
+
+// IsPoolExternallyOwned implements tokenapi.TokenPoolOwnershipChecker. A Solana 1.6 pool program
+// is shared across mints and ownership lives in the per-mint pool config PDA, so tokenRef must
+// resolve to the token mint. The pool is externally owned when its config owner is neither the
+// CLL timelock signer PDA nor the deployer key.
+func (a *SolanaAdapter) IsPoolExternallyOwned(e deployment.Environment, chainSelector uint64, poolRef datastore.AddressRef, tokenRef datastore.AddressRef) (bool, error) {
+	chain, ok := e.BlockChains.SolanaChains()[chainSelector]
+	if !ok {
+		return false, fmt.Errorf("solana chain with selector %d not defined", chainSelector)
+	}
+	fullTokenRef, _, err := a.getTokenMintAndTokenProgram(e.OperationsBundle, e.BlockChains, e.DataStore, chainSelector, tokenRef)
+	if err != nil {
+		return false, fmt.Errorf("failed to resolve token mint for ref (%s): %w", datastore_utils.SprintRef(tokenRef), err)
+	}
+	fullPoolRef, err := datastore_utils.FindAndFormatRef(e.DataStore, poolRef, chainSelector, datastore_utils.FullRef)
+	if err != nil {
+		return false, fmt.Errorf("failed to resolve pool ref (%s): %w", datastore_utils.SprintRef(poolRef), err)
+	}
+	tokenMint, err := solana.PublicKeyFromBase58(fullTokenRef.Address)
+	if err != nil {
+		return false, fmt.Errorf("invalid token mint address for chain %d: %s: %w", chainSelector, fullTokenRef.Address, err)
+	}
+	tokenPool, err := solana.PublicKeyFromBase58(fullPoolRef.Address)
+	if err != nil {
+		return false, fmt.Errorf("invalid token pool address for chain %d: %s: %w", chainSelector, fullPoolRef.Address, err)
+	}
+
+	getAuthority := tokenpoolops.GetAuthorityBurnMint
+	switch fullPoolRef.Type.String() {
+	case common_utils.BurnMintTokenPool.String():
+		// Already set to burn mint
+	case common_utils.LockReleaseTokenPool.String():
+		getAuthority = tokenpoolops.GetAuthorityLockRelease
+	default:
+		return false, fmt.Errorf("unsupported token pool type '%s' for Solana", fullPoolRef.Type)
+	}
+
+	timelockSigner, err := utils.GetTimelockSignerPDA(e.DataStore.Addresses().Filter(), chainSelector, common_utils.CLLQualifier)
+	if err != nil {
+		return false, fmt.Errorf("failed to resolve timelock signer for chain %d: %w", chainSelector, err)
+	}
+	owner, err := getAuthority(chain, tokenPool, tokenMint)
+	if err != nil {
+		return false, fmt.Errorf("failed to get owner of token pool %s for mint %s on chain %d: %w", tokenPool, tokenMint, chainSelector, err)
+	}
+	return !owner.Equals(timelockSigner) && !owner.Equals(chain.DeployerKey.PublicKey()), nil
+}
 
 // RemoveRemotePools removes remote pool entries from a Solana 1.6 token pool. The pool address
 // is a program ID shared across mints, so the token mint comes from input.TokenRef and the pool
 // type from input.TokenPoolRef. The remote pool address is converted to the raw bytes the pool
 // stores on-chain via the remote chain family's AddressNormalizer: a Solana remote is a 32-byte
 // public key, while an EVM remote is stored as its raw 20-byte address (not padded — see
-// ConfigureTokensForTransfers). The underlying operation reads the existing remote chain
-// config, errors clearly when the target remote pool is not configured, and emits an MCMS batch
-// operation when the pool authority is not the deployer key.
+// ConfigureTokensForTransfers). Removals are grouped by remote chain into one operation each; the
+// operation reads the existing remote chain config, skips (with a warning) remote pools that are
+// not configured, and emits an MCMS batch operation when the pool authority is not the deployer key.
 func (a *SolanaAdapter) RemoveRemotePools() *cldf_ops.Sequence[tokenapi.RemoveRemotePoolsSequenceInput, sequences.OnChainOutput, cldf_chain.BlockChains] {
 	return operations.NewSequence(
 		"RemoveRemotePools",
@@ -621,7 +731,7 @@ func (a *SolanaAdapter) RemoveRemotePools() *cldf_ops.Sequence[tokenapi.RemoveRe
 				return sequences.OnChainOutput{}, fmt.Errorf("solana chain with selector %d not defined", input.Selector)
 			}
 
-			var op = tokenpoolops.RemoveRemotePoolBurnMint
+			op := tokenpoolops.RemoveRemotePoolBurnMint
 			switch input.TokenPoolRef.Type.String() {
 			case common_utils.BurnMintTokenPool.String():
 				op = tokenpoolops.RemoveRemotePoolBurnMint
@@ -641,23 +751,28 @@ func (a *SolanaAdapter) RemoveRemotePools() *cldf_ops.Sequence[tokenapi.RemoveRe
 				return sequences.OnChainOutput{}, fmt.Errorf("invalid token mint address for chain %d: %s: %w", input.Selector, input.TokenRef.Address, err)
 			}
 
-			var result sequences.OnChainOutput
+			// Group the removals by remote chain: each removal rewrites the remote chain's whole pool
+			// list, so all removals for one remote chain must be a single rewrite (see the operation)
+			addressesBySelector := make(map[uint64][][]byte)
 			for _, remote := range input.RemotePoolsToRemove {
-				remotePoolBytes, err := remotePoolAddressToBytes(remote.Selector, remote.Remote.Address)
+				remotePoolBytes, err := deployapi.StringToBytes(remote.Selector, remote.Remote.Address)
 				if err != nil {
 					return sequences.OnChainOutput{}, fmt.Errorf("invalid remote pool address for chain %d: %s: %w", remote.Selector, remote.Remote.Address, err)
 				}
+				addressesBySelector[remote.Selector] = append(addressesBySelector[remote.Selector], remotePoolBytes)
+			}
 
+			var result sequences.OnChainOutput
+			for _, remoteSelector := range slices.Sorted(maps.Keys(addressesBySelector)) {
 				out, err := operations.ExecuteOperation(b, op, chain, tokenpoolops.RemoveRemotePoolInput{
-					TokenPool:         tokenPool,
-					TokenMint:         tokenMint,
-					RemoteSelector:    remote.Selector,
-					RemotePoolAddress: remotePoolBytes,
+					TokenPool:           tokenPool,
+					TokenMint:           tokenMint,
+					RemoteSelector:      remoteSelector,
+					RemotePoolAddresses: addressesBySelector[remoteSelector],
 				})
 				if err != nil {
-					return sequences.OnChainOutput{}, fmt.Errorf("failed to remove remote pool %s for remote chain %d from pool %s on chain %d: %w", remote.Remote.Address, remote.Selector, input.TokenPoolRef.Address, input.Selector, err)
+					return sequences.OnChainOutput{}, fmt.Errorf("failed to remove remote pools for remote chain %d from pool %s on chain %d: %w", remoteSelector, input.TokenPoolRef.Address, input.Selector, err)
 				}
-
 				result.BatchOps = append(result.BatchOps, out.Output.BatchOps...)
 			}
 
@@ -666,34 +781,251 @@ func (a *SolanaAdapter) RemoveRemotePools() *cldf_ops.Sequence[tokenapi.RemoveRe
 	)
 }
 
-// remotePoolAddressToBytes converts a remote pool address to the raw bytes a Solana pool stores
-// on-chain for the given remote chain family, using the family's registered AddressNormalizer.
-// Solana remotes are 32-byte public keys; EVM remotes are stored as their raw 20-byte address.
-func remotePoolAddressToBytes(remoteSelector uint64, address string) ([]byte, error) {
-	family, err := chain_selectors.GetSelectorFamily(remoteSelector)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get chain family for remote chain selector %d: %w", remoteSelector, err)
-	}
-	normalizer, ok := deployapi.GetAddressNormalizerRegistry().GetAddressNormalizer(family)
-	if !ok {
-		return nil, fmt.Errorf("no address normalizer registered for chain family %q of remote chain selector %d", family, remoteSelector)
-	}
-	return normalizer.StringToBytes(address)
+// RemoveRemoteChainConfigs deletes the whole remote chain config for each selector, the Solana
+// equivalent of EVM's applyChainUpdates([selector], []). The pool address is a program ID shared
+// across mints, so the token mint comes from input.TokenRef and the pool type from
+// input.TokenPoolRef. One operation runs per selector; each skips (with a warning) a config that is
+// already absent, so re-runs are idempotent, and emits an MCMS batch operation when the pool
+// authority is not the deployer key.
+func (a *SolanaAdapter) RemoveRemoteChainConfigs() *cldf_ops.Sequence[tokenapi.RemoveRemoteChainConfigsSequenceInput, sequences.OnChainOutput, cldf_chain.BlockChains] {
+	return operations.NewSequence(
+		"RemoveRemoteChainConfigs",
+		common_utils.Version_1_6_0,
+		"Removes remote chain configs from a Solana 1.6 token pool",
+		func(b operations.Bundle, chains cldf_chain.BlockChains, input tokenapi.RemoveRemoteChainConfigsSequenceInput) (sequences.OnChainOutput, error) {
+			chain, ok := chains.SolanaChains()[input.Selector]
+			if !ok {
+				return sequences.OnChainOutput{}, fmt.Errorf("solana chain with selector %d not defined", input.Selector)
+			}
+
+			op := tokenpoolops.DeleteChainConfigBurnMint
+			switch input.TokenPoolRef.Type.String() {
+			case common_utils.BurnMintTokenPool.String():
+				op = tokenpoolops.DeleteChainConfigBurnMint
+			case common_utils.LockReleaseTokenPool.String():
+				op = tokenpoolops.DeleteChainConfigLockRelease
+			default:
+				return sequences.OnChainOutput{}, fmt.Errorf("unsupported token pool type '%s' for Solana", input.TokenPoolRef.Type.String())
+			}
+
+			tokenPool, err := solana.PublicKeyFromBase58(input.TokenPoolRef.Address)
+			if err != nil {
+				return sequences.OnChainOutput{}, fmt.Errorf("invalid token pool address for chain %d: %s: %w", input.Selector, input.TokenPoolRef.Address, err)
+			}
+
+			tokenMint, err := solana.PublicKeyFromBase58(input.TokenRef.Address)
+			if err != nil {
+				return sequences.OnChainOutput{}, fmt.Errorf("invalid token mint address for chain %d: %s: %w", input.Selector, input.TokenRef.Address, err)
+			}
+
+			var result sequences.OnChainOutput
+			for _, remoteSelector := range slices.Sorted(slices.Values(input.RemoteChainSelectors)) {
+				out, err := operations.ExecuteOperation(b, op, chain, tokenpoolops.DeleteChainConfigInput{
+					TokenPool:      tokenPool,
+					TokenMint:      tokenMint,
+					RemoteSelector: remoteSelector,
+				})
+				if err != nil {
+					return sequences.OnChainOutput{}, fmt.Errorf("failed to delete remote chain config for remote chain %d from pool %s on chain %d: %w", remoteSelector, input.TokenPoolRef.Address, input.Selector, err)
+				}
+				result.BatchOps = append(result.BatchOps, out.Output.BatchOps...)
+			}
+
+			return result, nil
+		},
+	)
 }
 
-// SetTokenPoolAdmins updates the rate limit admin on a Solana 1.6 token pool. Solana pools
-// have no fee admin concept, so a non-nil FeeAdmin is rejected. The pool address is a program
-// ID shared across mints, so the token mint comes from input.TokenRef and the pool type from
-// input.TokenPoolRef. The underlying operation performs the read-compare no-op check and
-// emits an MCMS batch operation when the pool authority is not the deployer key.
-func (a *SolanaAdapter) SetTokenPoolAdmins() *cldf_ops.Sequence[tokenapi.SetTokenPoolAdminsSequenceInput, sequences.OnChainOutput, cldf_chain.BlockChains] {
+// SupportsRemoteChainConfigRemoval reports that Solana pools can delete remote chain configs.
+func (a *SolanaAdapter) SupportsRemoteChainConfigRemoval() bool { return true }
+
+// GetSupportedChains returns the remote chain selectors the pool at poolAddr is configured for.
+//
+// Solana token pools store each remote chain config in a PDA keyed by (chain_selector, mint,
+// program_id) and have no on-chain master list of supported chains, so the full set cannot be
+// enumerated directly. Instead, we derive the chain-config PDA for every candidate chain and
+// treat the ones that exist as the pool's supported chains. Known limitation: a remote chain
+// with no refs in the environment's datastore that is not loaded in the environment is not
+// found; remove such remotes with an explicit remote pool list. A datastore chain unknown to the
+// linked chain-selectors version is still a candidate, so a pool configured for it is reported and
+// then fails later processing (its chain family can't be resolved) instead of being silently
+// skipped; bump chain-selectors to handle it.
+//
+// NOTE: a Solana pool implementing these reads is NOT a migration source. The auto-migrate gate
+// requires a v2.0.0+ target pool, which no Solana pool has, so Solana always bails at the graceful
+// skip before the TokenPoolMigrator assert; this method is only reachable from the remote-pool
+// removal discovery path.
+func (a *SolanaAdapter) GetSupportedChains(e deployment.Environment, chainSelector uint64, poolAddr, tokenAddr []byte) ([]uint64, error) {
+	chain, ok := e.BlockChains.SolanaChains()[chainSelector]
+	if !ok {
+		return nil, fmt.Errorf("chain with selector %d not defined", chainSelector)
+	}
+
+	poolProgramID, mint, err := a.resolvePoolProgramAndMint(e, chainSelector, poolAddr, tokenAddr)
+	if err != nil {
+		return nil, err
+	}
+
+	candidatesSet := make(map[uint64]struct{})
+	for _, sel := range e.BlockChains.ListChainSelectors(cldf_chain.WithChainSelectorsExclusion([]uint64{chainSelector})) {
+		candidatesSet[sel] = struct{}{}
+	}
+	if e.DataStore != nil {
+		for _, ref := range e.DataStore.Addresses().Filter() {
+			if ref.ChainSelector != chainSelector {
+				candidatesSet[ref.ChainSelector] = struct{}{}
+			}
+		}
+	}
+
+	pdas := make(solana.PublicKeySlice, len(candidatesSet))
+	sels := slices.Sorted(maps.Keys(candidatesSet))
+	for i, sel := range sels {
+		pda, _, err := tokens.TokenPoolChainConfigPDA(sel, mint, poolProgramID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to derive remote chain config PDA for candidate chain selector %d: %w", sel, err)
+		}
+		pdas[i] = pda
+	}
+
+	supported := []uint64{}
+	args := common.BatchGetAccountsArgs{
+		Commitment: cldf_solana.SolDefaultCommitment,
+		AccountMax: 100,
+		PDAs:       pdas,
+		// A chain is supported when its chain-config account exists and is owned by the pool
+		// program. Existence is all that matters, so the account is not decoded (a layout
+		// mismatch must not hide a configured chain). The owner check rules out a system-
+		// owned account created by someone sending lamports to the PDA address.
+		OnFound: func(i int, account *rpc.Account) error {
+			if account.Owner.Equals(poolProgramID) {
+				supported = append(supported, sels[i])
+			}
+			return nil
+		},
+	}
+
+	if err := common.BatchGetAccounts(e.GetContext(), chain.Client, args); err != nil {
+		return nil, fmt.Errorf("failed to check remote chain configs for pool %s on chain %d: %w", poolProgramID, chainSelector, err)
+	}
+
+	return supported, nil
+}
+
+// GetRemoteToken returns the remote token (raw bytes) the pool at poolAddr uses for remoteSelector.
+func (a *SolanaAdapter) GetRemoteToken(e deployment.Environment, chainSelector uint64, poolAddr, tokenAddr []byte, remoteSelector uint64) ([]byte, error) {
+	chain, ok := e.BlockChains.SolanaChains()[chainSelector]
+	if !ok {
+		return nil, fmt.Errorf("chain with selector %d not defined", chainSelector)
+	}
+
+	poolProgramID, mint, err := a.resolvePoolProgramAndMint(e, chainSelector, poolAddr, tokenAddr)
+	if err != nil {
+		return nil, err
+	}
+
+	remoteChainConfigPDA, _, err := tokens.TokenPoolChainConfigPDA(remoteSelector, mint, poolProgramID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to derive remote chain config PDA: %w", err)
+	}
+
+	var remoteChainConfigAccount burnmint_token_pool.ChainConfig
+	if err := chain.GetAccountDataBorshInto(e.OperationsBundle.GetContext(), remoteChainConfigPDA, &remoteChainConfigAccount); err != nil {
+		return nil, fmt.Errorf("failed to decode remote chain config at PDA %s on chain %d for remote %d: %w", remoteChainConfigPDA, chainSelector, remoteSelector, err)
+	}
+
+	return remoteChainConfigAccount.Base.Remote.TokenAddress.Address, nil
+}
+
+// GetRemotePools returns the remote pools (raw bytes) the pool at poolAddr is linked to for
+// remoteSelector. A pool may have more than one during a remote-side upgrade.
+func (a *SolanaAdapter) GetRemotePools(e deployment.Environment, chainSelector uint64, poolAddr, tokenAddr []byte, remoteSelector uint64) ([][]byte, error) {
+	chain, ok := e.BlockChains.SolanaChains()[chainSelector]
+	if !ok {
+		return nil, fmt.Errorf("chain with selector %d not defined", chainSelector)
+	}
+
+	poolProgramID, mint, err := a.resolvePoolProgramAndMint(e, chainSelector, poolAddr, tokenAddr)
+	if err != nil {
+		return nil, err
+	}
+
+	remoteChainConfigPDA, _, err := tokens.TokenPoolChainConfigPDA(remoteSelector, mint, poolProgramID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to derive remote chain config PDA: %w", err)
+	}
+
+	var remoteChainConfigAccount burnmint_token_pool.ChainConfig
+	if err := chain.GetAccountDataBorshInto(e.OperationsBundle.GetContext(), remoteChainConfigPDA, &remoteChainConfigAccount); err != nil {
+		// A missing remote chain config PDA is the normal "pairing absent" state (the pool was
+		// never configured for this remote), so report an empty remote list rather than an error.
+		if errors.Is(err, rpc.ErrNotFound) {
+			return [][]byte{}, nil
+		}
+		return nil, fmt.Errorf("failed to decode remote chain config at PDA %s on chain %d for remote %d: %w", remoteChainConfigPDA, chainSelector, remoteSelector, err)
+	}
+
+	pools := make([][]byte, 0, len(remoteChainConfigAccount.Base.Remote.PoolAddresses))
+	for _, addr := range remoteChainConfigAccount.Base.Remote.PoolAddresses {
+		pools = append(pools, addr.Address)
+	}
+	return pools, nil
+}
+
+// resolvePoolProgramAndMint resolves the pool program ID and token mint for a Solana pool. The
+// pool address may be given either as the pool program ID or as the pool config PDA; both forms
+// are supported. The token mint is taken from tokenAddr, which callers must supply (a Solana pool
+// program ID is shared across mints, so the mint cannot be derived from the pool address alone).
+func (a *SolanaAdapter) resolvePoolProgramAndMint(e deployment.Environment, chainSelector uint64, poolAddr, tokenAddr []byte) (solana.PublicKey, solana.PublicKey, error) {
+	// NOTE: this is either the pool program ID or the pool PDA - we make no assumptions here.
+	poolAddress, err := deployapi.BytesToString(chainSelector, poolAddr)
+	if err != nil {
+		return solana.PublicKey{}, solana.PublicKey{}, fmt.Errorf("failed to convert pool address bytes to string for chain %d: %w", chainSelector, err)
+	}
+
+	fullPoolRef, err := a.ResolveTokenPoolRef(e.OperationsBundle, e.BlockChains, e.DataStore, chainSelector, poolAddress)
+	if err != nil {
+		return solana.PublicKey{}, solana.PublicKey{}, fmt.Errorf("failed to resolve token pool ref for pool address %s on chain %d: %w", poolAddress, chainSelector, err)
+	}
+
+	poolProgramID, err := solana.PublicKeyFromBase58(fullPoolRef.Address)
+	if err != nil {
+		return solana.PublicKey{}, solana.PublicKey{}, fmt.Errorf("failed to parse pool program ID from resolved token pool ref address %s: %w", fullPoolRef.Address, err)
+	}
+
+	mint := solana.PublicKeyFromBytes(tokenAddr)
+	if mint.IsZero() {
+		return solana.PublicKey{}, solana.PublicKey{}, fmt.Errorf("invalid token mint address bytes for chain %d", chainSelector)
+	}
+
+	return poolProgramID, mint, nil
+}
+
+// SetTokenPoolDynamicConfig updates the rate limit admin on a Solana 1.6 token pool. Solana
+// pools have no fee admin concept, so a non-nil FeeAdmin is rejected, and the router is not
+// configurable here either (see below), so a non-nil Router is rejected too. The pool address
+// is a program ID shared across mints, so the token mint comes from input.TokenRef and the
+// pool type from input.TokenPoolRef. The underlying operation performs the read-compare no-op
+// check and emits an MCMS batch operation when the pool authority is not the deployer key.
+func (a *SolanaAdapter) SetTokenPoolDynamicConfig() *cldf_ops.Sequence[tokenapi.SetTokenPoolDynamicConfigSequenceInput, sequences.OnChainOutput, cldf_chain.BlockChains] {
 	return operations.NewSequence(
-		"SetTokenPoolAdmins",
+		"SetTokenPoolDynamicConfig",
 		common_utils.Version_1_6_0,
 		"Sets the rate limit admin on a Solana 1.6 token pool; no-op when the value already matches",
-		func(b operations.Bundle, chains cldf_chain.BlockChains, input tokenapi.SetTokenPoolAdminsSequenceInput) (sequences.OnChainOutput, error) {
+		func(b operations.Bundle, chains cldf_chain.BlockChains, input tokenapi.SetTokenPoolDynamicConfigSequenceInput) (sequences.OnChainOutput, error) {
 			if input.FeeAdmin != nil {
 				return sequences.OnChainOutput{}, fmt.Errorf("fee admin is not supported on Solana 1.6 token pools (pool %s on chain %d)", input.TokenPoolRef.Address, input.Selector)
+			}
+			// Router updates are deliberately unsupported on Solana 1.6. Unlike EVM, there is a
+			// single router program per chain (it doubles as the token admin registry) and it is
+			// upgraded in place, so repointing a pool at a different router is not a meaningful
+			// operation on this family. Two further constraints would have to be handled if that
+			// ever changes: the on-chain AdminUpdateTokenPool context needs a single signer that
+			// is both the pool owner and the token pool program's upgrade authority, and token
+			// pool programs before solana-v1.6.2 declare AdminUpdateTokenPool.state without `mut`,
+			// so set_router succeeds on-chain while silently discarding the write.
+			if input.Router != nil {
+				return sequences.OnChainOutput{}, fmt.Errorf("router is not supported on Solana 1.6 token pools (pool %s on chain %d)", input.TokenPoolRef.Address, input.Selector)
 			}
 			if input.RateLimitAdmin == nil {
 				return sequences.OnChainOutput{}, nil
@@ -709,7 +1041,7 @@ func (a *SolanaAdapter) SetTokenPoolAdmins() *cldf_ops.Sequence[tokenapi.SetToke
 				return sequences.OnChainOutput{}, fmt.Errorf("invalid rate limit admin address for chain %d: %s: %w", input.Selector, *input.RateLimitAdmin, err)
 			}
 
-			var op = tokenpoolops.UpdateRateLimitAdminBurnMint
+			op := tokenpoolops.UpdateRateLimitAdminBurnMint
 			switch input.TokenPoolRef.Type.String() {
 			case common_utils.BurnMintTokenPool.String():
 				op = tokenpoolops.UpdateRateLimitAdminBurnMint
@@ -962,13 +1294,13 @@ func (a *SolanaAdapter) DeployTokenPoolForToken() *cldf_ops.Sequence[tokenapi.De
 					return sequences.OnChainOutput{}, errors.New("rate limit admin cannot be the zero pubkey")
 				}
 			} else {
-				rlAdmin = utils.GetTimelockSignerPDA(
+				rlAdmin, err = utils.GetTimelockSignerPDA(
 					input.ExistingDataStore.Addresses().Filter(),
 					chain.Selector,
 					common_utils.CLLQualifier,
 				)
-				if rlAdmin.IsZero() {
-					return sequences.OnChainOutput{}, fmt.Errorf("failed to resolve timelock signer PDA as rate limit admin for chain %d: ensure MCMS RBACTimelock is in the datastore", chain.Selector)
+				if err != nil {
+					return sequences.OnChainOutput{}, fmt.Errorf("failed to resolve timelock signer PDA as rate limit admin for chain %d: %w", chain.Selector, err)
 				}
 			}
 
@@ -1058,11 +1390,14 @@ func (a *SolanaAdapter) UpdateAuthorities() *cldf_ops.Sequence[tokenapi.UpdateAu
 				return sequences.OnChainOutput{}, fmt.Errorf("failed to get token and token program address using the specified reference (%+v): %w", input.TokenRef, err)
 			}
 
-			timelockSigner := utils.GetTimelockSignerPDA(
+			timelockSigner, err := utils.GetTimelockSignerPDA(
 				ds.Addresses().Filter(),
 				chain.Selector,
 				common_utils.CLLQualifier,
 			)
+			if err != nil {
+				return sequences.OnChainOutput{}, fmt.Errorf("failed to resolve timelock signer: %w", err)
+			}
 
 			tokenPoolRef, err := datastore_utils.FindAndFormatRef(ds, input.TokenPoolRef, chain.Selector, datastore_utils.FullRef)
 			if err != nil {
@@ -1116,11 +1451,10 @@ func (a *SolanaAdapter) MigrateLockReleasePoolLiquiditySequence() *cldf_ops.Sequ
 }
 
 // ResolveTokenPoolRef accepts either the token pool programID or the token pool PDA address
-// and resolves it to the token pool program AddressRef in the datastore. If a PDA is given,
-// then the associated programID is queried from the chain and used to find a matching token
-// pool ref in the datastore. If a programID is provided, then we use it to look up the pool
-// in the datastore. In either case, it returns an error if the token pool can't be found or
-// if on-chain lookups fail.
+// and resolves it to the token pool program AddressRef in the datastore. A PDA gives the program
+// (its owner) and the mint, which together select the pool instance's ref (see
+// selectTokenPoolRef). It returns an error if the token pool can't be found or if on-chain lookups
+// fail.
 func (a *SolanaAdapter) ResolveTokenPoolRef(b cldf_ops.Bundle, chains cldf_chain.BlockChains, ds datastore.DataStore, chainSelector uint64, address string) (datastore.AddressRef, error) {
 	chain, ok := chains.SolanaChains()[chainSelector]
 	if !ok {
@@ -1138,39 +1472,166 @@ func (a *SolanaAdapter) ResolveTokenPoolRef(b cldf_ops.Bundle, chains cldf_chain
 		return datastore.AddressRef{}, fmt.Errorf("account %q not found", address)
 	}
 
-	var poolProgramID solana.PublicKey
-	var poolPDA *solana.PublicKey
-	if !acct.Value.Executable {
-		// Case 1: the `pubKey` is the pool config PDA - in this case, DeriveTokenAddress
-		// can use the PDA to get the associated mint for the pool
-		poolProgramID = acct.Value.Owner
-		poolPDA = &pubKey
-	} else {
-		// Case 2: the `pubKey` is the pool program ID - in this case, DeriveTokenAddress
-		// doesn't have enough info to derive the associated mint
-		poolProgramID = pubKey
-		poolPDA = nil
+	if acct.Value.Executable {
+		// A program ID alone does not identify the pool instance (DeriveTokenAddress needs the PDA).
+		poolRef, selectErr := selectTokenPoolRef(ds, chainSelector, pubKey, nil)
+		if selectErr != nil {
+			return datastore.AddressRef{}, fmt.Errorf("failed to find token pool program ref for program id %s: %w", pubKey, selectErr)
+		}
+		return poolRef, nil
 	}
 
-	// If we were given the PDA, then we re-query the datastore with the derived token pool
-	// program ID - if this still fails, then we have no more resolution options to try and
-	// we raise an error
-	poolRef, err := datastore_utils.FindAndFormatRef(ds,
-		datastore.AddressRef{ChainSelector: chainSelector, Address: poolProgramID.String()},
-		chainSelector,
-		datastore_utils.FullRef,
-	)
+	poolProgramID := acct.Value.Owner
+	mint, err := poolConfigMint(pubKey, poolProgramID, acct.Value.Data.GetBinary())
 	if err != nil {
-		return datastore.AddressRef{}, fmt.Errorf("failed to find token pool program ref for program id %s: %w", poolProgramID.String(), err)
+		return datastore.AddressRef{}, err
+	}
+	interfaceVersion, err := poolInterfaceVersion(b.GetContext(), chain, ds, chainSelector, mint)
+	if err != nil {
+		return datastore.AddressRef{}, err
+	}
+	poolRef, err := selectTokenPoolRef(ds, chainSelector, poolProgramID, &tokenPoolInstance{Mint: mint, InterfaceVersion: interfaceVersion})
+	if err != nil {
+		return datastore.AddressRef{}, fmt.Errorf("failed to find token pool ref for program id %s and mint %s: %w", poolProgramID, mint, err)
 	}
 
-	// If we have a datastore match and we have the pool PDA, then we encode this info as a
-	// single label so that DeriveTokenAddress can use it
-	if poolPDA != nil {
-		poolRef.Labels.Add(encodeArtificialPoolAddressRefLabel(*poolPDA))
-	}
+	// DeriveTokenAddress reads the mint from the PDA carried in this label.
+	poolRef.Labels.Add(encodeArtificialPoolAddressRefLabel(pubKey))
 
 	return poolRef, nil
+}
+
+// poolConfigMint decodes the mint of a pool config account and checks that the account is the
+// config PDA of that mint under program.
+func poolConfigMint(configPDA, program solana.PublicKey, data []byte) (solana.PublicKey, error) {
+	// LockRelease and BurnMint pool config accounts share the BurnMint layout.
+	var state burnmint_token_pool.State
+	if err := bin.NewBorshDecoder(data).Decode(&state); err != nil {
+		return solana.PublicKey{}, fmt.Errorf("failed to decode pool config %s: %w", configPDA, err)
+	}
+	mint := state.Config.Mint
+	expected, err := tokens.TokenPoolConfigAddress(mint, program)
+	if err != nil {
+		return solana.PublicKey{}, fmt.Errorf("failed to derive pool config for mint %s: %w", mint, err)
+	}
+	if !expected.Equals(configPDA) {
+		return solana.PublicKey{}, fmt.Errorf("account %s is not the pool config of mint %s under program %s", configPDA, mint, program)
+	}
+	return mint, nil
+}
+
+// tokenPoolInstance is the mint a pool config serves and the pool interface version its Token
+// Admin Registry routes the mint through.
+type tokenPoolInstance struct {
+	Mint             solana.PublicKey
+	InterfaceVersion uint8
+}
+
+// poolInterfaceVersion reads the pool interface version from the mint's Token Admin Registry. A
+// mint without a registry, or with a layout that predates the field, uses interface 1.
+func poolInterfaceVersion(ctx context.Context, chain cldf_solana.Chain, ds datastore.DataStore, chainSelector uint64, mint solana.PublicKey) (uint8, error) {
+	// The Router is upgraded in place, so any version's ref gives the program the registry lives under.
+	routerRef, err := datastore_utils.FindLatestVersionRef(ds.Addresses().Filter(
+		datastore.AddressRefByChainSelector(chainSelector),
+		datastore.AddressRefByType(datastore.ContractType(routerops.ContractType)),
+	))
+	if err != nil {
+		return 0, fmt.Errorf("failed to resolve router on chain %d: %w", chainSelector, err)
+	}
+	router, err := solana.PublicKeyFromBase58(routerRef.Address)
+	if err != nil {
+		return 0, fmt.Errorf("invalid router address %q: %w", routerRef.Address, err)
+	}
+	tarPDA, _, err := state.FindTokenAdminRegistryPDA(mint, router)
+	if err != nil {
+		return 0, fmt.Errorf("failed to derive token admin registry of mint %s: %w", mint, err)
+	}
+	acct, err := chain.Client.GetAccountInfoWithOpts(ctx, tarPDA, &rpc.GetAccountInfoOpts{Commitment: cldf_solana.SolDefaultCommitment})
+	if errors.Is(err, rpc.ErrNotFound) {
+		return 1, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("failed to read token admin registry %s of mint %s: %w", tarPDA, mint, err)
+	}
+	if acct == nil || acct.Value == nil || !acct.Value.Owner.Equals(router) {
+		return 1, nil
+	}
+	return tokenAdminRegistryInterfaceVersion(acct.Value.Data.GetBinary())
+}
+
+// tokenAdminRegistryInterfaceVersion decodes interface_version from a Token Admin Registry account.
+// Layouts before version 3 have no such field and serve interface 1.
+func tokenAdminRegistryInterfaceVersion(data []byte) (uint8, error) {
+	// discriminator, version, administrator, pending administrator, lookup table, writable indexes,
+	// mint, account_resolution_enabled, bump.
+	const versionOffset = 8
+	const interfaceVersionOffset = 8 + 1 + 32*5 + 1 + 1
+	if len(data) <= versionOffset {
+		return 0, fmt.Errorf("token admin registry is too short: %d bytes", len(data))
+	}
+	if data[versionOffset] < 3 {
+		return 1, nil
+	}
+	if len(data) <= interfaceVersionOffset {
+		return 0, fmt.Errorf("token admin registry version %d is too short for interface_version: %d bytes", data[versionOffset], len(data))
+	}
+	return data[interfaceVersionOffset], nil
+}
+
+// selectTokenPoolRef picks the ref of a pool program that serves the given instance. A shared pool
+// program carries one ref per qualifier and version, so the address alone is ambiguous.
+//
+// The Token Admin Registry decides the major version: a mint routed through interface 2 or later
+// needs a 2.x ref under its token qualifier, the instance ref the 2.0 migration registers, and fails
+// without one rather than falling back to 1.x. A mint on interface 1 uses the latest 1.x ref,
+// preferring one under its token qualifier. Without an instance, the latest ref at the address is
+// used.
+func selectTokenPoolRef(ds datastore.DataStore, chainSelector uint64, program solana.PublicKey, instance *tokenPoolInstance) (datastore.AddressRef, error) {
+	refs := ds.Addresses().Filter(
+		datastore.AddressRefByChainSelector(chainSelector),
+		datastore.AddressRefByAddress(program.String()),
+	)
+	if len(refs) == 0 {
+		return datastore.AddressRef{}, errors.New("no ref at the program address")
+	}
+	if instance == nil {
+		return datastore_utils.FindLatestVersionRef(refs)
+	}
+
+	tokenQualifiers := map[string]bool{}
+	for _, ref := range ds.Addresses().Filter(
+		datastore.AddressRefByChainSelector(chainSelector),
+		datastore.AddressRefByAddress(instance.Mint.String()),
+	) {
+		if ref.Qualifier != "" {
+			tokenQualifiers[ref.Qualifier] = true
+		}
+	}
+	var owned, legacy []datastore.AddressRef
+	for _, ref := range refs {
+		if ref.Version == nil {
+			continue
+		}
+		v1 := ref.Version.Major() == 1
+		if instance.InterfaceVersion >= 2 == v1 {
+			continue
+		}
+		if tokenQualifiers[ref.Qualifier] {
+			owned = append(owned, ref)
+		} else if v1 {
+			legacy = append(legacy, ref)
+		}
+	}
+	switch {
+	case len(owned) > 0:
+		return datastore_utils.FindLatestVersionRef(owned)
+	case instance.InterfaceVersion >= 2:
+		return datastore.AddressRef{}, fmt.Errorf("mint %s uses pool interface %d but no 2.x ref at the program is under its token qualifier %v", instance.Mint, instance.InterfaceVersion, slices.Sorted(maps.Keys(tokenQualifiers)))
+	case len(legacy) > 0:
+		return datastore_utils.FindLatestVersionRef(legacy)
+	default:
+		return datastore.AddressRef{}, fmt.Errorf("no 1.x ref at the program address for mint %s", instance.Mint)
+	}
 }
 
 // ResolveTokenRef accepts a token mint public key and resolves it to an AddressRef in the

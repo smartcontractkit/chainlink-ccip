@@ -1,11 +1,9 @@
 package adapters
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
@@ -33,11 +31,11 @@ import (
 )
 
 var (
-	_ tokens.TokenPoolAdminAdapter = &TokenAdapter{}
-	_ tokens.TokenPoolMigrator     = &TokenAdapter{}
-	_ tokens.TokenFeeAdapter       = &TokenAdapter{}
-	_ tokens.RemotePoolRemover     = &TokenAdapter{}
-	_ tokens.TokenAdapter          = &TokenAdapter{}
+	_ tokens.TokenPoolDynamicConfigAdapter = &TokenAdapter{}
+	_ tokens.TokenPoolMigrator             = &TokenAdapter{}
+	_ tokens.TokenFeeAdapter               = &TokenAdapter{}
+	_ tokens.RemotePoolRemover             = &TokenAdapter{}
+	_ tokens.TokenAdapter                  = &TokenAdapter{}
 )
 
 // TokenAdapter handles EVM token pools at version 2.0.0.
@@ -199,7 +197,7 @@ func (t *TokenAdapter) ConfigureTokenForTransfersSequence() *cldf_ops.Sequence[t
 }
 
 func (t *TokenAdapter) MigrateLockReleasePoolLiquiditySequence() *cldf_ops.Sequence[tokens.MigrateLockReleasePoolLiquidityInput, sequences.OnChainOutput, chain.BlockChains] {
-	return evm_tokens.MigrateLockReleasePoolLiquidity
+	return evm_tokens.MigrateLockReleasePoolLiquiditySink
 }
 
 func (t *TokenAdapter) SetAllowedFinalityConfig(e *deployment.Environment) *cldf_ops.Sequence[tokens.SetAllowedFinalityConfigSequenceInput, sequences.OnChainOutput, chain.BlockChains] {
@@ -252,7 +250,7 @@ func (t *TokenAdapter) GetOnchainTokenTransferFeeConfig(e deployment.Environment
 }
 
 // GetSupportedChains returns the remote chain selectors the pool at poolAddr is configured for.
-func (t *TokenAdapter) GetSupportedChains(e deployment.Environment, chainSelector uint64, poolAddr []byte) ([]uint64, error) {
+func (t *TokenAdapter) GetSupportedChains(e deployment.Environment, chainSelector uint64, poolAddr, _ []byte) ([]uint64, error) {
 	evmChain, ok := e.BlockChains.EVMChains()[chainSelector]
 	if !ok {
 		return nil, fmt.Errorf("chain with selector %d not found", chainSelector)
@@ -272,7 +270,7 @@ func (t *TokenAdapter) GetSupportedChains(e deployment.Environment, chainSelecto
 }
 
 // GetRemoteToken returns the remote token (raw bytes) the pool at poolAddr uses for remoteSelector.
-func (t *TokenAdapter) GetRemoteToken(e deployment.Environment, chainSelector uint64, poolAddr []byte, remoteSelector uint64) ([]byte, error) {
+func (t *TokenAdapter) GetRemoteToken(e deployment.Environment, chainSelector uint64, poolAddr, _ []byte, remoteSelector uint64) ([]byte, error) {
 	evmChain, ok := e.BlockChains.EVMChains()[chainSelector]
 	if !ok {
 		return nil, fmt.Errorf("chain with selector %d not found", chainSelector)
@@ -296,7 +294,7 @@ func (t *TokenAdapter) GetRemoteToken(e deployment.Environment, chainSelector ui
 }
 
 // GetRemotePools returns the remote pools (raw bytes) the pool at poolAddr is linked to for remoteSelector.
-func (t *TokenAdapter) GetRemotePools(e deployment.Environment, chainSelector uint64, poolAddr []byte, remoteSelector uint64) ([][]byte, error) {
+func (t *TokenAdapter) GetRemotePools(e deployment.Environment, chainSelector uint64, poolAddr, _ []byte, remoteSelector uint64) ([][]byte, error) {
 	evmChain, ok := e.BlockChains.EVMChains()[chainSelector]
 	if !ok {
 		return nil, fmt.Errorf("chain with selector %d not found", chainSelector)
@@ -425,7 +423,7 @@ func (p *poolOpsV200) SetRateLimiterConfig(b cldf_ops.Bundle, chain evm.Chain, p
 	return writes, nil
 }
 
-func (p *poolOpsV200) SetAdmins(b cldf_ops.Bundle, chain evm.Chain, poolAddr common.Address, rlAdmin, feeAdmin *common.Address) ([]contract.WriteOutput, error) {
+func (p *poolOpsV200) SetDynamicPoolConfigs(b cldf_ops.Bundle, chain evm.Chain, poolAddr common.Address, router, rlAdmin, feeAdmin *common.Address) ([]contract.WriteOutput, error) {
 	pool, err := token_pool.NewTokenPoolContract(poolAddr, chain.Client)
 	if err != nil {
 		return nil, fmt.Errorf("failed to instantiate token pool v2.0.0 contract at %s on chain %d: %w", poolAddr.Hex(), chain.Selector, err)
@@ -435,6 +433,10 @@ func (p *poolOpsV200) SetAdmins(b cldf_ops.Bundle, chain evm.Chain, poolAddr com
 		return nil, fmt.Errorf("failed to get dynamic config of token pool at %s on chain %d: %w", poolAddr.Hex(), chain.Selector, err)
 	}
 
+	desiredRouter := cfg.Router
+	if router != nil {
+		desiredRouter = *router
+	}
 	desiredRateLimitAdmin := cfg.RateLimitAdmin
 	if rlAdmin != nil {
 		desiredRateLimitAdmin = *rlAdmin
@@ -443,8 +445,8 @@ func (p *poolOpsV200) SetAdmins(b cldf_ops.Bundle, chain evm.Chain, poolAddr com
 	if feeAdmin != nil {
 		desiredFeeAdmin = *feeAdmin
 	}
-	if desiredRateLimitAdmin == cfg.RateLimitAdmin && desiredFeeAdmin == cfg.FeeAdmin {
-		b.Logger.Infof("Token pool admins already match desired values for pool %s on chain %d; skipping", poolAddr.Hex(), chain.Selector)
+	if desiredRouter == cfg.Router && desiredRateLimitAdmin == cfg.RateLimitAdmin && desiredFeeAdmin == cfg.FeeAdmin {
+		b.Logger.Infof("Token pool router and admins already match desired values for pool %s on chain %d; skipping", poolAddr.Hex(), chain.Selector)
 		return nil, nil
 	}
 
@@ -457,7 +459,7 @@ func (p *poolOpsV200) SetAdmins(b cldf_ops.Bundle, chain evm.Chain, poolAddr com
 			Args: token_pool.SetDynamicConfigArgs{
 				RateLimitAdmin: desiredRateLimitAdmin,
 				FeeAdmin:       desiredFeeAdmin,
-				Router:         cfg.Router,
+				Router:         desiredRouter,
 			},
 		},
 	)
@@ -470,11 +472,6 @@ func (p *poolOpsV200) SetAdmins(b cldf_ops.Bundle, chain evm.Chain, poolAddr com
 func (p *poolOpsV200) RemoveRemotePools(b cldf_ops.Bundle, chain evm.Chain, poolAddr common.Address, remotes []tokens.RemotePoolToRemove) ([]contract.WriteOutput, error) {
 	var writes []contract.WriteOutput
 	for _, remote := range remotes {
-		if !common.IsHexAddress(remote.Remote.Address) {
-			return nil, fmt.Errorf("invalid remote pool address for chain %d: %s", remote.Selector, remote.Remote.Address)
-		}
-		target := common.LeftPadBytes(common.HexToAddress(remote.Remote.Address).Bytes(), 32)
-
 		poolsReport, err := cldf_ops.ExecuteOperation(
 			b, token_pool.GetRemotePools, chain,
 			contract.FunctionInput[uint64]{ChainSelector: chain.Selector, Address: poolAddr, Args: remote.Selector},
@@ -484,33 +481,54 @@ func (p *poolOpsV200) RemoveRemotePools(b cldf_ops.Bundle, chain evm.Chain, pool
 			return nil, fmt.Errorf("failed to get remote pools for remote chain %d from pool %s on chain %d: %w", remote.Selector, poolAddr.Hex(), chain.Selector, err)
 		}
 
-		if !slices.ContainsFunc(poolsReport.Output, func(p []byte) bool { return bytes.Equal(p, target) }) {
-			return nil, fmt.Errorf(
-				"remote pool %s is not configured for remote chain %d on pool %s (chain %d)",
-				remote.Remote.Address, remote.Selector, poolAddr.Hex(), chain.Selector,
-			)
-		}
-
-		removeReport, err := cldf_ops.ExecuteOperation(
-			b, token_pool.RemoveRemotePool, chain,
-			contract.FunctionInput[token_pool.RemoveRemotePoolArgs]{
-				ChainSelector: chain.Selector,
-				Address:       poolAddr,
-				Args: token_pool.RemoveRemotePoolArgs{
-					RemoteChainSelector: remote.Selector,
-					RemotePoolAddress:   target,
-				},
-			},
-		)
+		matches, err := evm1_0_0.MatchingRemotePools(poolsReport.Output, remote.Selector, remote.Remote.Address)
 		if err != nil {
-			return nil, fmt.Errorf("failed to remove remote pool %s for remote chain %d from pool %s on chain %d: %w", remote.Remote.Address, remote.Selector, poolAddr.Hex(), chain.Selector, err)
+			return nil, err
+		}
+		if len(matches) == 0 {
+			b.Logger.Warnf("skipping removal of remote pool %s for remote chain %d from pool %s on chain %d: pairing already absent", remote.Remote.Address, remote.Selector, poolAddr.Hex(), chain.Selector)
+			continue
 		}
 
-		writes = append(writes, removeReport.Output)
+		// Remove each stored encoding of the remote pool by its exact bytes.
+		for _, stored := range matches {
+			removeReport, err := cldf_ops.ExecuteOperation(
+				b, token_pool.RemoveRemotePool, chain,
+				contract.FunctionInput[token_pool.RemoveRemotePoolArgs]{
+					ChainSelector: chain.Selector,
+					Address:       poolAddr,
+					Args: token_pool.RemoveRemotePoolArgs{
+						RemoteChainSelector: remote.Selector,
+						RemotePoolAddress:   stored,
+					},
+				},
+			)
+			if err != nil {
+				return nil, fmt.Errorf("failed to remove remote pool %s for remote chain %d from pool %s on chain %d: %w", remote.Remote.Address, remote.Selector, poolAddr.Hex(), chain.Selector, err)
+			}
+			writes = append(writes, removeReport.Output)
+		}
 	}
 
 	return writes, nil
 }
+
+func (p *poolOpsV200) RemoveRemoteChainConfigs(b cldf_ops.Bundle, chain evm.Chain, poolAddr common.Address, remoteChainSelectors []uint64) ([]contract.WriteOutput, error) {
+	if len(remoteChainSelectors) == 0 {
+		return nil, nil
+	}
+	report, err := cldf_ops.ExecuteOperation(b, token_pool.ApplyChainUpdates, chain, contract.FunctionInput[token_pool.ApplyChainUpdatesArgs]{
+		ChainSelector: chain.Selector,
+		Address:       poolAddr,
+		Args:          token_pool.ApplyChainUpdatesArgs{RemoteChainSelectorsToRemove: remoteChainSelectors},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("ApplyChainUpdates v2.0.0: %w", err)
+	}
+	return []contract.WriteOutput{report.Output}, nil
+}
+
+func (p *poolOpsV200) SupportsRemoteChainConfigRemoval() bool { return true }
 
 func (p *poolOpsV200) GetCurrentRateLimits(b cldf_ops.Bundle, chain evm.Chain, poolAddr common.Address, remoteSelector uint64, ff bool) (tokens.OnchainRateLimits, error) {
 	report, err := cldf_ops.ExecuteOperation(

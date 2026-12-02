@@ -59,7 +59,8 @@ func (m *cctpTest_MockReader) GetTimelockRef(e deployment.Environment, selector 
 }
 
 type cctpTest_MockCCTPChain struct {
-	sequenceErrorMsg string
+	sequenceErrorMsg      string
+	updateAuthoritiesCall int
 }
 
 // DeployCCTPChain returns a sequence that accepts resolved adapter input (with string addresses)
@@ -119,6 +120,22 @@ func (m *cctpTest_MockCCTPChain) MigrateHybridLockReleaseLiquidity() *cldf_ops.S
 	)
 }
 
+// UpdateAuthorities returns a mock sequence for transferring ownership of CCTP contracts.
+func (m *cctpTest_MockCCTPChain) UpdateAuthorities() *cldf_ops.Sequence[adapters.UpdateAuthoritiesInput, sequences.OnChainOutput, *deployment.Environment] {
+	return cldf_ops.NewSequence(
+		"mock-update-authorities-sequence",
+		semver.MustParse("1.0.0"),
+		"Mock sequence for transferring CCTP contract ownership",
+		func(bundle cldf_ops.Bundle, deps *deployment.Environment, input adapters.UpdateAuthoritiesInput) (sequences.OnChainOutput, error) {
+			m.updateAuthoritiesCall++
+			if m.sequenceErrorMsg != "" {
+				return sequences.OnChainOutput{}, errors.New(m.sequenceErrorMsg)
+			}
+			return sequences.OnChainOutput{}, nil
+		},
+	)
+}
+
 // PoolAddress returns the address of the token pool on the remote chain in bytes
 func (m *cctpTest_MockCCTPChain) PoolAddress(d datastore.DataStore, b cldf_chain.BlockChains, chainSelector uint64, registeredPoolRef datastore.AddressRef) ([]byte, error) {
 	return []byte("pool-address"), nil
@@ -152,6 +169,11 @@ func (m *cctpTest_MockCCTPChain) MintRecipientOnDest(d datastore.DataStore, b cl
 // USDCType returns the type of the USDC on the remote chain
 func (m *cctpTest_MockCCTPChain) USDCType() adapters.USDCType {
 	return adapters.Canonical
+}
+
+// TokenDecimals returns the number of decimals of the token on the chain.
+func (m *cctpTest_MockCCTPChain) TokenDecimals(bundle cldf_ops.Bundle, ds datastore.DataStore, chains cldf_chain.BlockChains, selector uint64, token string) (uint8, error) {
+	return 6, nil
 }
 
 var cctpTest_BasicMCMSInput = mcms.Input{
@@ -454,6 +476,76 @@ func TestDeployCCTPChains_Apply_NilMCMS_Succeeds(t *testing.T) {
 	require.NotNil(t, out)
 }
 
+func TestDeployCCTPChains_Apply_OwnershipTransfer(t *testing.T) {
+	chainSelector := uint64(5009297550715157269)
+
+	tests := []struct {
+		desc      string
+		skip      bool
+		withMCMS  bool
+		wantCalls int
+	}{
+		{desc: "transfers ownership when MCMS is configured", wantCalls: 1, withMCMS: true},
+		{desc: "skips ownership transfer when requested", skip: true, withMCMS: true, wantCalls: 0},
+		{desc: "skips ownership transfer without MCMS", withMCMS: false, wantCalls: 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.desc, func(t *testing.T) {
+			lggr, err := logger.New()
+			require.NoError(t, err)
+			bundle := cldf_ops.NewBundle(
+				func() context.Context { return context.Background() },
+				lggr,
+				cldf_ops.NewMemoryReporter(),
+			)
+
+			ds := datastore.NewMemoryDataStore()
+			require.NoError(t, ds.Addresses().Add(datastore.AddressRef{
+				ChainSelector: chainSelector,
+				Address:       "0x4444444444444444444444444444444444444444",
+				Type:          datastore.ContractType("MCM"),
+				Version:       semver.MustParse("1.0.0"),
+			}))
+			require.NoError(t, ds.Addresses().Add(datastore.AddressRef{
+				ChainSelector: chainSelector,
+				Address:       "0x5555555555555555555555555555555555555555",
+				Type:          datastore.ContractType("Timelock"),
+				Version:       semver.MustParse("1.0.0"),
+			}))
+
+			e := deployment.Environment{
+				OperationsBundle: bundle,
+				DataStore:        ds.Seal(),
+			}
+
+			mock := &cctpTest_MockCCTPChain{}
+			cctpChainRegistry := adapters.NewCCTPChainRegistry()
+			cctpChainRegistry.RegisterCCTPChain("evm", mock)
+			mcmsRegistry := changesets.GetRegistry()
+			mcmsRegistry.RegisterMCMSReader("evm", &cctpTest_MockReader{})
+
+			cfg := v2_0_0_changesets.DeployCCTPChainsConfig{
+				Chains: map[uint64]v2_0_0_changesets.CCTPChainConfig{
+					chainSelector: {
+						USDCType:              adapters.Canonical,
+						TokenMessengerV2:      "0x9999999999999999999999999999999999999999",
+						SkipOwnershipTransfer: tt.skip,
+						RemoteChains:          make(map[uint64]adapters.RemoteCCTPChainConfig),
+					},
+				},
+			}
+			if tt.withMCMS {
+				cfg.MCMS = &cctpTest_BasicMCMSInput
+			}
+
+			_, err = v2_0_0_changesets.DeployCCTPChains(cctpChainRegistry, mcmsRegistry).Apply(e, cfg)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantCalls, mock.updateAuthoritiesCall)
+		})
+	}
+}
+
 func TestDeployCCTPChains_VerifyPreconditions(t *testing.T) {
 	tests := []struct {
 		desc          string
@@ -520,6 +612,31 @@ func TestDeployCCTPChains_VerifyPreconditions(t *testing.T) {
 			},
 		},
 		{
+			desc: "success - solana lane with CCTP_V2_WITH_CCV",
+			cfg: v2_0_0_changesets.DeployCCTPChainsConfig{
+				Chains: map[uint64]v2_0_0_changesets.CCTPChainConfig{
+					5009297550715157269: {
+						USDCType:         adapters.Canonical,
+						TokenMessengerV2: "0x8888888888888888888888888888888888888888",
+						RemoteChains: map[uint64]adapters.RemoteCCTPChainConfig{
+							chain_selectors.SOLANA_DEVNET.Selector: {
+								LockOrBurnMechanism: "CCTP_V2_WITH_CCV",
+							},
+						},
+					},
+					chain_selectors.SOLANA_DEVNET.Selector: {
+						USDCType:  adapters.Canonical,
+						USDCToken: "11111111111111111111111111111111",
+						RemoteChains: map[uint64]adapters.RemoteCCTPChainConfig{
+							5009297550715157269: {
+								LockOrBurnMechanism: "CCTP_V2_WITH_CCV",
+							},
+						},
+					},
+				},
+			},
+		},
+		{
 			desc: "success - empty CCTP v1 token messenger with CCTP_V1 lane in config",
 			cfg: v2_0_0_changesets.DeployCCTPChainsConfig{
 				Chains: map[uint64]v2_0_0_changesets.CCTPChainConfig{
@@ -542,32 +659,6 @@ func TestDeployCCTPChains_VerifyPreconditions(t *testing.T) {
 					},
 				},
 			},
-		},
-		{
-			desc: "failure - solana lanes require CCTP_V1",
-			cfg: v2_0_0_changesets.DeployCCTPChainsConfig{
-				Chains: map[uint64]v2_0_0_changesets.CCTPChainConfig{
-					5009297550715157269: {
-						USDCType:         adapters.Canonical,
-						TokenMessengerV2: "0x8888888888888888888888888888888888888888",
-						RemoteChains: map[uint64]adapters.RemoteCCTPChainConfig{
-							chain_selectors.SOLANA_DEVNET.Selector: {
-								LockOrBurnMechanism: "CCTP_V2_WITH_CCV",
-							},
-						},
-					},
-					chain_selectors.SOLANA_DEVNET.Selector: {
-						USDCType:  adapters.Canonical,
-						USDCToken: "11111111111111111111111111111111",
-						RemoteChains: map[uint64]adapters.RemoteCCTPChainConfig{
-							5009297550715157269: {
-								LockOrBurnMechanism: "CCTP_V1",
-							},
-						},
-					},
-				},
-			},
-			expectedError: "solana lanes only support CCTP_V1",
 		},
 		{
 			desc: "failure - invalid CCTP type",
@@ -607,6 +698,18 @@ func TestDeployCCTPChains_VerifyPreconditions(t *testing.T) {
 			expectedError: "invalid TokenMessengerV2",
 		},
 		{
+			desc: "success - non-canonical chain does not require TokenMessengerV2",
+			cfg: v2_0_0_changesets.DeployCCTPChainsConfig{
+				Chains: map[uint64]v2_0_0_changesets.CCTPChainConfig{
+					// Non-canonical chains do not use Circle's contracts, so an empty
+					// TokenMessengerV2 must not fail verify.
+					5009297550715157269: {
+						USDCType: adapters.NonCanonical,
+					},
+				},
+			},
+		},
+		{
 			desc: "failure - unknown chain selector",
 			cfg: v2_0_0_changesets.DeployCCTPChainsConfig{
 				Chains: map[uint64]v2_0_0_changesets.CCTPChainConfig{
@@ -618,7 +721,7 @@ func TestDeployCCTPChains_VerifyPreconditions(t *testing.T) {
 			expectedError: "unknown chain selector",
 		},
 		{
-			desc: "failure - unknown remote chain selector",
+			desc: "failure - remote chain not in chains",
 			cfg: v2_0_0_changesets.DeployCCTPChainsConfig{
 				Chains: map[uint64]v2_0_0_changesets.CCTPChainConfig{
 					5009297550715157269: {
@@ -631,7 +734,7 @@ func TestDeployCCTPChains_VerifyPreconditions(t *testing.T) {
 					},
 				},
 			},
-			expectedError: "unknown chain selector",
+			expectedError: "not found in chains",
 		},
 		{
 			desc: "failure - invalid MCMS timelock action",
@@ -664,7 +767,7 @@ func TestDeployCCTPChains_VerifyPreconditions(t *testing.T) {
 			expectedError: "failed to validate MCMS input",
 		},
 		{
-			desc: "failure - multiple remote chains with one having unknown selector",
+			desc: "failure - multiple remote chains with one not pointing back",
 			cfg: v2_0_0_changesets.DeployCCTPChainsConfig{
 				Chains: map[uint64]v2_0_0_changesets.CCTPChainConfig{
 					5009297550715157269: {
@@ -673,7 +776,7 @@ func TestDeployCCTPChains_VerifyPreconditions(t *testing.T) {
 						TokenMessengerV2: "0x8888888888888888888888888888888888888888",
 						RemoteChains: map[uint64]adapters.RemoteCCTPChainConfig{
 							15971525489660198786: {},
-							0:                    {}, // Invalid remote chain selector
+							3478487238524512106:  {}, // No back-reference from this chain
 						},
 					},
 					15971525489660198786: {
@@ -684,9 +787,13 @@ func TestDeployCCTPChains_VerifyPreconditions(t *testing.T) {
 							5009297550715157269: {},
 						},
 					},
+					3478487238524512106: {
+						USDCType:         adapters.Canonical,
+						TokenMessengerV2: "0x5555555555555555555555555555555555555555",
+					},
 				},
 			},
-			expectedError: "unknown chain selector",
+			expectedError: "does not define a remote chain config for",
 		},
 	}
 

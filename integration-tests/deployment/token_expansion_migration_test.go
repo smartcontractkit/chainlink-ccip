@@ -14,6 +14,7 @@ import (
 	evm_datastore_utils "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/utils/datastore"
 	bnmERC20ops "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/operations/burn_mint_erc20"
 	bnmERC20DripOps "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_5_0/operations/burn_mint_erc20_with_drip"
+	tpapOps "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_5_0/operations/token_pool_and_proxy"
 	bnmOpsV2_0_0 "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/burn_mint_token_pool"
 	evmtokensseq "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/sequences/tokens"
 	tarbindings "github.com/smartcontractkit/chainlink-ccip/chains/evm/gobindings/generated/v1_5_0/token_admin_registry"
@@ -40,8 +41,10 @@ import (
 	evmseqV1_6_0 "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_6_0/sequences"
 	testsetupV2_0_0 "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/testsetup"
 
+	_ "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_5_0/adapters"
 	_ "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_5_1/adapters"
 	_ "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_6_1/adapters"
+	_ "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_6_2/adapters"
 	_ "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/adapters"
 )
 
@@ -52,9 +55,52 @@ const (
 	migDecimalsB = 6
 )
 
+// legacyPairSpec captures what differs between legacy pool generations when standing up the
+// starting state for an upgrade test.
+type legacyPairSpec struct {
+	poolType  deployment.ContractType
+	tokenType deployment.ContractType
+	decimalsA uint8
+	decimalsB uint8
+	// acceptLiquidity is required (non-nil) for lock-release pool types and must stay nil for
+	// burn-mint ones. The v1.5.0 deploy sequence rejects a nil value for
+	// LockReleaseTokenPoolAndProxy because the flag is immutable once constructed.
+	acceptLiquidity *bool
+	singlePool      bool
+}
+
+// legacyPairSpecFor derives the spec from the legacy pool version.
+//
+// v1.5.0's burn-mint pool is BurnMintTokenPoolAndProxy - one contract that is its own proxy - and
+// is paired with BurnMintERC20WithDrip, whose decimals are fixed at 18 by its constructor. So the
+// v1.5.0 case cannot carry the 18/6 decimal mismatch that the v1.5.1 and v1.6.1 cases use to
+// exercise pre-1.6.1 inbound rate-limit rebasing; that path stays covered by those cases. What
+// v1.5.0 adds instead is the narrower pool ABI (see singlePool).
+func legacyPairSpecFor(oldPoolVersion *semver.Version) legacyPairSpec {
+	if oldPoolVersion.Equal(cciputils.Version_1_5_0) {
+		return legacyPairSpec{
+			poolType:  cciputils.BurnMintTokenPoolAndProxy,
+			tokenType: bnmERC20DripOps.ContractType,
+			decimalsA: 18,
+			decimalsB: 18,
+			// v1.5.0 stores exactly ONE remote pool per lane: it has getRemotePool(uint64) and no
+			// getRemotePools(). Retargeting therefore replaces rather than appends.
+			singlePool: true,
+		}
+	}
+
+	return legacyPairSpec{
+		poolType:  cciputils.BurnMintTokenPool,
+		tokenType: bnmERC20ops.ContractType,
+		decimalsA: migDecimalsA,
+		decimalsB: migDecimalsB,
+	}
+}
+
 // legacyBnMPair is the result of deploying and connecting a legacy BurnMint pool pair across two chains,
 // used as the starting point for v2.0 upgrade tests.
 type legacyBnMPair struct {
+	spec         legacyPairSpec
 	env          *deployment.Environment
 	selA, selB   uint64
 	tokAddrA     common.Address
@@ -69,18 +115,63 @@ type autoMigrateUpgradeOpts struct {
 	feeOverrideCfg    *tokensapi.PartialTokenTransferFeeConfig
 	explicitRemote    bool
 	skipLegacyFeeSeed bool
+	// legacyMinFeeUSDCents overrides the seeded legacy per-token fee (default 100). Set below the
+	// lane's OnRamp network fee to exercise the clamp-to-zero path.
+	legacyMinFeeUSDCents uint32
+	// legacyPoolType overrides the legacy pool type legacyPairSpecFor picks for the version. Used
+	// to start a v1.5.0 upgrade from the plain BurnMintTokenPool instead of the *AndProxy pool.
+	legacyPoolType deployment.ContractType
 }
 
 // TestTokenExpansionMigration_AutoMigrate exercises AutoMigrateRemoteChains upgrades from legacy BnM
 // pools to v2.0.0: full remote discovery from an empty RemoteChains map, partial YAML fee cfg merge,
 // explicit remote token/pool refs, and no legacy fee import when legacy FQ lane fees aren't enabled.
-// v1.5.1 and v1.6.1 are covered (inbound RL decimal rebasing vs the native local decimals).
+// v1.5.0, v1.5.1 and v1.6.1 are covered. v1.5.1 vs v1.6.1 contrast inbound RL decimal rebasing
+// against native local decimals; v1.5.0 additionally covers the BurnMintTokenPoolAndProxy ABI,
+// whose single-remote-pool-per-lane storage makes reverse propagation a replace rather than an
+// append. The v1_5_0_plain cases start from the plain (non-proxy) BurnMintTokenPool 1.5.0, which
+// shares that ABI but is a distinct contract - they are what pin its upgrade path.
 func TestTokenExpansionMigration_AutoMigrate(t *testing.T) {
 	cases := []struct {
 		name           string
 		oldPoolVersion *semver.Version
 		autoMigrateOpt *autoMigrateUpgradeOpts
 	}{
+		{
+			name:           "v1_5_0_to_v2_0_0/full_discovery",
+			oldPoolVersion: cciputils.Version_1_5_0,
+			autoMigrateOpt: nil,
+		},
+		{
+			name:           "v1_5_0_to_v2_0_0/explicit_remote_refs",
+			oldPoolVersion: cciputils.Version_1_5_0,
+			autoMigrateOpt: &autoMigrateUpgradeOpts{explicitRemote: true},
+		},
+		{
+			name:           "v1_5_0_to_v2_0_0/no_legacy_fees",
+			oldPoolVersion: cciputils.Version_1_5_0,
+			autoMigrateOpt: &autoMigrateUpgradeOpts{skipLegacyFeeSeed: true},
+		},
+		{
+			name:           "v1_5_0_to_v2_0_0/partial_yaml_fee_merge",
+			oldPoolVersion: cciputils.Version_1_5_0,
+			autoMigrateOpt: &autoMigrateUpgradeOpts{
+				feeOverrideCfg: &tokensapi.PartialTokenTransferFeeConfig{
+					IsEnabled:                  cciputils.NewOptional(true),
+					DefaultFinalityFeeUSDCents: cciputils.NewOptional(uint32(99)),
+				},
+			},
+		},
+		{
+			name:           "v1_5_0_plain_to_v2_0_0/full_discovery",
+			oldPoolVersion: cciputils.Version_1_5_0,
+			autoMigrateOpt: &autoMigrateUpgradeOpts{legacyPoolType: cciputils.BurnMintTokenPool},
+		},
+		{
+			name:           "v1_5_0_plain_to_v2_0_0/explicit_remote_refs",
+			oldPoolVersion: cciputils.Version_1_5_0,
+			autoMigrateOpt: &autoMigrateUpgradeOpts{legacyPoolType: cciputils.BurnMintTokenPool, explicitRemote: true},
+		},
 		{
 			name:           "v1_5_1_to_v2_0_0/full_discovery",
 			oldPoolVersion: cciputils.Version_1_5_1,
@@ -130,6 +221,11 @@ func TestTokenExpansionMigration_AutoMigrate(t *testing.T) {
 					DefaultFinalityFeeUSDCents: cciputils.NewOptional(uint32(99)),
 				},
 			},
+		},
+		{
+			name:           "v1_6_1_to_v2_0_0/legacy_fee_below_network_fee",
+			oldPoolVersion: cciputils.Version_1_6_1,
+			autoMigrateOpt: &autoMigrateUpgradeOpts{legacyMinFeeUSDCents: 10},
 		},
 	}
 	for _, tc := range cases {
@@ -229,6 +325,13 @@ func TestTokenExpansionMigration_ExtendPoolDoesNotRequireAllRemotes(t *testing.T
 // in its TokenAdminRegistry. It returns the resolved addresses for use in upgrade tests.
 func setupLegacyConnectedBnMPair(t *testing.T, oldPoolVersion *semver.Version) legacyBnMPair {
 	t.Helper()
+	return setupLegacyConnectedPair(t, oldPoolVersion, legacyPairSpecFor(oldPoolVersion))
+}
+
+// setupLegacyConnectedPair is setupLegacyConnectedBnMPair with the pool/token shape supplied
+// directly, so a caller can stand up a non-burn-mint legacy pair (see the v1.5.0 lock-release test).
+func setupLegacyConnectedPair(t *testing.T, oldPoolVersion *semver.Version, spec legacyPairSpec) legacyBnMPair {
+	t.Helper()
 
 	const oldPoolQualA = "MIG_OLD_POOL_A"
 	const oldPoolQualB = "MIG_OLD_POOL_B"
@@ -275,7 +378,7 @@ func setupLegacyConnectedBnMPair(t *testing.T, oldPoolVersion *semver.Version) l
 
 	// Deploy a legacy BurnMint pool pair (token + pool on each chain), connect them, and register in TAR.
 	tokenPoolRL := tokensapi.RateLimiterConfigFloatInput{IsEnabled: true, Capacity: 100, Rate: 10}
-	bnmPoolType := cciputils.BurnMintTokenPool
+	bnmPoolType := spec.poolType
 	oldOut, err := tokensapi.TokenExpansion().Apply(*e, tokensapi.TokenExpansionInput{
 		ChainAdapterVersion: cciputils.Version_1_6_0,
 		MCMS:                mcms.Input{},
@@ -284,12 +387,13 @@ func setupLegacyConnectedBnMPair(t *testing.T, oldPoolVersion *semver.Version) l
 				SkipOwnershipTransfer: true,
 				TokenPoolVersion:      oldPoolVersion,
 				DeployTokenInput: &tokensapi.DeployTokenInput{
-					Name: "Migration Token A", Symbol: tokenSymbolA, Decimals: migDecimalsA,
-					Type: bnmERC20ops.ContractType, Supply: nil,
+					Name: "Migration Token A", Symbol: tokenSymbolA, Decimals: spec.decimalsA,
+					Type: spec.tokenType, Supply: nil,
 				},
 				DeployTokenPoolInput: &tokensapi.DeployTokenPoolInput{
 					TokenPoolQualifier: oldPoolQualA,
 					PoolType:           bnmPoolType.String(),
+					AcceptLiquidity:    spec.acceptLiquidity,
 				},
 				TokenTransferConfig: &tokensapi.TokenTransferConfig{
 					RemoteChains: map[uint64]tokensapi.RemoteChainConfig[*datastore.AddressRef, datastore.AddressRef]{
@@ -301,12 +405,13 @@ func setupLegacyConnectedBnMPair(t *testing.T, oldPoolVersion *semver.Version) l
 				SkipOwnershipTransfer: true,
 				TokenPoolVersion:      oldPoolVersion,
 				DeployTokenInput: &tokensapi.DeployTokenInput{
-					Name: "Migration Token B", Symbol: tokenSymbolB, Decimals: migDecimalsB,
-					Type: bnmERC20ops.ContractType, Supply: nil,
+					Name: "Migration Token B", Symbol: tokenSymbolB, Decimals: spec.decimalsB,
+					Type: spec.tokenType, Supply: nil,
 				},
 				DeployTokenPoolInput: &tokensapi.DeployTokenPoolInput{
 					TokenPoolQualifier: oldPoolQualB,
 					PoolType:           bnmPoolType.String(),
+					AcceptLiquidity:    spec.acceptLiquidity,
 				},
 				TokenTransferConfig: &tokensapi.TokenTransferConfig{
 					RemoteChains: map[uint64]tokensapi.RemoteChainConfig[*datastore.AddressRef, datastore.AddressRef]{
@@ -349,6 +454,7 @@ func setupLegacyConnectedBnMPair(t *testing.T, oldPoolVersion *semver.Version) l
 	require.Equal(t, oldPoolAddrA, cfgBefore.TokenPool, "active pool before upgrade should be the legacy pool")
 
 	return legacyBnMPair{
+		spec:         spec,
 		env:          e,
 		selA:         selA,
 		selB:         selB,
@@ -366,7 +472,11 @@ func runAutoMigrateUpgrade(t *testing.T, oldPoolVersion *semver.Version, opts *a
 	const newPoolQualA = "MIG_NEW_POOL_A"
 
 	skipLegacyFeeSeed := opts != nil && opts.skipLegacyFeeSeed
-	s := setupLegacyConnectedBnMPair(t, oldPoolVersion)
+	spec := legacyPairSpecFor(oldPoolVersion)
+	if opts != nil && opts.legacyPoolType != "" {
+		spec.poolType = opts.legacyPoolType
+	}
+	s := setupLegacyConnectedPair(t, oldPoolVersion, spec)
 	e, selA, selB := s.env, s.selA, s.selB
 	chainA := e.BlockChains.EVMChains()[selA]
 
@@ -374,7 +484,7 @@ func runAutoMigrateUpgrade(t *testing.T, oldPoolVersion *semver.Version, opts *a
 	e.OperationsBundle = testsetupV2_0_0.BundleWithFreshReporter(e.OperationsBundle)
 
 	// Get fee adapter for chain A -> B.
-	feeAdapter, fqRef, err := fees.ResolveFeeAdapter(e.OperationsBundle, e.BlockChains, e.DataStore, selA, selB)
+	onRampAdapter, onRampRef, feeAdapter, fqRef, err := fees.ResolveOnRampAndFeeQuoter(e.OperationsBundle, e.BlockChains, e.DataStore, selA, selB)
 	require.NoError(t, err)
 
 	var legacyFee fees.TokenTransferFeeArgs
@@ -383,10 +493,14 @@ func runAutoMigrateUpgrade(t *testing.T, oldPoolVersion *semver.Version, opts *a
 		require.NoError(t, err)
 		require.False(t, legacyFee.IsEnabled, "legacy lane fees should be disabled before upgrade")
 	} else {
+		legacyMinFeeUSDCents := uint32(100)
+		if opts != nil && opts.legacyMinFeeUSDCents != 0 {
+			legacyMinFeeUSDCents = opts.legacyMinFeeUSDCents
+		}
 		partialFee := fees.UnresolvedTokenTransferFeeArgs{
 			DestBytesOverhead: cciputils.NewOptional(uint32(150_000)),
 			DestGasOverhead:   cciputils.NewOptional(uint32(50_000)),
-			MinFeeUSDCents:    cciputils.NewOptional(uint32(17)),
+			MinFeeUSDCents:    cciputils.NewOptional(legacyMinFeeUSDCents),
 			IsEnabled:         cciputils.NewOptional(true),
 		}
 
@@ -485,10 +599,29 @@ func runAutoMigrateUpgrade(t *testing.T, oldPoolVersion *semver.Version, opts *a
 		if opts != nil && opts.feeOverrideCfg != nil {
 			yamlPartial = *opts.feeOverrideCfg
 		}
+
+		// On 2.0 lanes the migration imports the legacy fee minus the OnRamp token network fee so the
+		// total charged (network + pool) equals the legacy fee.
+		onRampReader, ok := onRampAdapter.(fees.OnRampDestChainConfigReader)
+		require.True(t, ok, "OnRamp adapter must implement OnRampDestChainConfigReader")
+		onRampCfg, err := onRampReader.GetOnchainOnRampDestChainConfig(e.OperationsBundle, e.BlockChains, onRampRef, selA, selB)
+		require.NoError(t, err)
+
+		networkFeeUSDCents := uint32(onRampCfg.TokenNetworkFeeUSDCents)
+		importedFeeUSDCents := uint32(0)
+		switch {
+		case legacyFee.MinFeeUSDCents > networkFeeUSDCents:
+			importedFeeUSDCents = legacyFee.MinFeeUSDCents - networkFeeUSDCents
+		case opts != nil && opts.legacyMinFeeUSDCents != 0:
+			// Clamp case: the seeded legacy fee must actually be below the network fee.
+			require.Less(t, legacyFee.MinFeeUSDCents, networkFeeUSDCents,
+				"clamp case requires the legacy fee to be below the OnRamp network fee")
+		}
+
 		legacyTpCfg := tokensapi.TokenTransferFeeConfig{
 			DestGasOverhead:               legacyFee.DestGasOverhead,
 			DestBytesOverhead:             legacyFee.DestBytesOverhead,
-			DefaultFinalityFeeUSDCents:    legacyFee.MinFeeUSDCents,
+			DefaultFinalityFeeUSDCents:    importedFeeUSDCents,
 			CustomFinalityFeeUSDCents:     0,
 			DefaultFinalityTransferFeeBps: legacyFee.DeciBps,
 			CustomFinalityTransferFeeBps:  0,
@@ -555,11 +688,30 @@ func runAutoMigrateUpgrade(t *testing.T, oldPoolVersion *semver.Version, opts *a
 	// in its remote pool list for chain A. This is the counterpart direction of autoMigrateRemoteChains —
 	// handled by autoMigrateRemoteChains reverse propagation in processTokenConfigForChain.
 	chainB := e.BlockChains.EVMChains()[selB]
+	wantRemotePoolA := common.LeftPadBytes(newPoolAddrA.Bytes(), 32)
+	if s.spec.singlePool {
+		// A v1.5.0 pool has no getRemotePools() and holds a single remote pool per lane, so reverse
+		// propagation goes through setRemotePool and REPLACES the entry rather than appending to it.
+		// That is a real behavioural difference from v1.5.1+: there is no window in which the old and
+		// new pool A are both accepted by pool B, so messages already in flight from old pool A are
+		// rejected with InvalidSourcePoolAddress. Asserted here so the cutover is pinned, not implied.
+		oldPoolB, err := tpapOps.NewTokenPoolAndProxyContract(s.oldPoolAddrB, chainB.Client)
+		require.NoError(t, err)
+		gotRemotePoolB, err := oldPoolB.GetRemotePool(&bind.CallOpts{Context: t.Context()}, selA)
+		require.NoError(t, err)
+		require.Equal(t, wantRemotePoolA, gotRemotePoolB,
+			"reverse propagation: v1.5.0 pool B should now point at new pool A for chain A")
+		require.NotEqual(t, common.LeftPadBytes(s.oldPoolAddrA.Bytes(), 32), gotRemotePoolB,
+			"v1.5.0 stores one remote pool per lane, so the old pool A entry must have been replaced")
+
+		return
+	}
+
 	oldPoolB, err := tokenpoolV2_0_0.NewTokenPool(s.oldPoolAddrB, chainB.Client)
 	require.NoError(t, err)
 	gotRemotePoolsB, err := oldPoolB.GetRemotePools(&bind.CallOpts{Context: t.Context()}, selA)
 	require.NoError(t, err)
-	require.Contains(t, gotRemotePoolsB, common.LeftPadBytes(newPoolAddrA.Bytes(), 32),
+	require.Contains(t, gotRemotePoolsB, wantRemotePoolA,
 		"reverse propagation: legacy pool B should have new pool A in remote pools for chain A")
 }
 
@@ -725,10 +877,13 @@ func TestTokenExpansionMigration_LiquidityMigration(t *testing.T) {
 				SkipOwnershipTransfer: true,
 				TokenPoolVersion:      cciputils.Version_2_0_0,
 				DeployTokenPoolInput: &tokensapi.DeployTokenPoolInput{
-					TokenPoolQualifier:            newPoolQual,
-					PoolType:                      cciputils.LockReleaseTokenPool.String(),
-					TokenRef:                      &datastore.AddressRef{Address: tokenAddr.Hex()},
-					LiquidityMigrationBasisPoints: new(migrateHalf),
+					TokenPoolQualifier: newPoolQual,
+					PoolType:           cciputils.LockReleaseTokenPool.String(),
+					TokenRef:           &datastore.AddressRef{Address: tokenAddr.Hex()},
+					LiquidityMigrationAmount: &tokensapi.LockReleasePoolLiquidityMigrationAmount{
+						Format: tokensapi.LiquidityMigrationAmountFormatBPS,
+						Value:  fmt.Sprintf("%d", migrateHalf),
+					},
 				},
 			},
 		},
@@ -855,7 +1010,10 @@ func TestTokenExpansionMigration_LiquidityMigration(t *testing.T) {
 					Type:          datastore.ContractType(cciputils.LockReleaseTokenPool.String()),
 					Version:       cciputils.Version_2_0_0,
 				},
-				BasisPoints: new(uint16(10000)),
+				LiquidityMigrationAmount: &tokensapi.LockReleasePoolLiquidityMigrationAmount{
+					Format: tokensapi.LiquidityMigrationAmountFormatBPS,
+					Value:  "10000",
+				},
 			},
 		},
 	})
@@ -880,13 +1038,21 @@ func TestTokenExpansionMigration_LiquidityMigration(t *testing.T) {
 	require.Contains(t, authCallers, timelockAddr, "timelock should be an authorized caller after deposit")
 }
 
-// TestTokenExpansionMigration_IncrementalMigration reproduces an incremental migration of a
-// fully-connected BurnMint web (A, B, C): migrate A first (A1->A2), then B+C (B1->B2, C1->C2),
-// where each migration uses autoMigrateRemoteChains (remotes discovered from the active legacy
-// pool). This is the sequential-migration shape: reverse-propagation is expected to keep every
-// already-migrated active v2 pools' accept lists up to date (A2 should learn B2 and C2 as remote
-// pools).
-func TestTokenExpansionMigration_IncrementalMigration(t *testing.T) {
+// incrementalMigrationWeb is a fully-connected BurnMint web (A, B, C) migrated incrementally:
+// A first (A1->A2), then B+C (B1->B2, C1->C2), where each migration uses autoMigrateRemoteChains
+// (remotes discovered from the active legacy pool).
+type incrementalMigrationWeb struct {
+	e          *deployment.Environment
+	tokenA     datastore.AddressRef
+	tokenB     datastore.AddressRef
+	tokenC     datastore.AddressRef
+	v1PoolRefs map[uint64]datastore.AddressRef // legacy pools A1, B1, C1 keyed by chain selector
+	v2PoolRefs []datastore.AddressRef          // migrated pools A2, B2, C2, in that order
+}
+
+// setupIncrementalMigrationWeb deploys the v1 web and migrates it incrementally (see
+// incrementalMigrationWeb).
+func setupIncrementalMigrationWeb(t *testing.T) incrementalMigrationWeb {
 	// Set up a new env with 3 chains
 	selA := chainsel.TEST_90000001.Selector
 	selB := chainsel.TEST_90000002.Selector
@@ -1016,11 +1182,43 @@ func TestTokenExpansionMigration_IncrementalMigration(t *testing.T) {
 		return v2PoolRefs
 	}
 
+	// Capture the legacy v1 pools before migrating
+	v1PoolRefs := map[uint64]datastore.AddressRef{}
+	for _, sel := range []uint64{selA, selB, selC} {
+		ref, err := datastore_utils.FindAndFormatRef(e.DataStore, datastore.AddressRef{
+			Type:      datastore.ContractType(cciputils.BurnMintTokenPool),
+			Version:   cciputils.Version_1_6_1,
+			Qualifier: legacyWeb[sel].DeployTokenPoolInput.TokenPoolQualifier,
+		}, sel, datastore_utils.FullRef)
+		require.NoError(t, err)
+		v1PoolRefs[sel] = ref
+	}
+
 	// Migrate A (A1 -> A2), then migrate B+C (batched)
 	poolRefs := []datastore.AddressRef{}
 	poolRefs = append(poolRefs, migrate([]datastore.AddressRef{tokenRefA})...)
 	poolRefs = append(poolRefs, migrate([]datastore.AddressRef{tokenRefB, tokenRefC})...)
 	require.Len(t, poolRefs, 3, "should have 3 migrated pools")
+
+	return incrementalMigrationWeb{
+		e:          e,
+		tokenA:     tokenRefA,
+		tokenB:     tokenRefB,
+		tokenC:     tokenRefC,
+		v1PoolRefs: v1PoolRefs,
+		v2PoolRefs: poolRefs,
+	}
+}
+
+// TestTokenExpansionMigration_IncrementalMigration reproduces an incremental migration of a
+// fully-connected BurnMint web (see incrementalMigrationWeb). This is the sequential-migration
+// shape: reverse-propagation is expected to keep every already-migrated active v2 pools' accept
+// lists up to date (A2 should learn B2 and C2 as remote pools).
+func TestTokenExpansionMigration_IncrementalMigration(t *testing.T) {
+	web := setupIncrementalMigrationWeb(t)
+	e := web.e
+	tokenRefA, tokenRefB, tokenRefC := web.tokenA, web.tokenB, web.tokenC
+	poolRefs := web.v2PoolRefs
 
 	// Get EVM adapter implementations
 	adp, ok := tokensapi.GetTokenAdapterRegistry().GetTokenAdapter(chainsel.FamilyEVM, cciputils.Version_2_0_0)
@@ -1037,9 +1235,11 @@ func TestTokenExpansionMigration_IncrementalMigration(t *testing.T) {
 	require.NoError(t, err)
 
 	// Get the remote pools for A2 on chains B and C. These should include the newly-migrated B2 and C2 pools, respectively, due to reverse propagation.
-	a2b, err := mig.GetRemotePools(*e, tokenRefA.ChainSelector, poolA2, tokenRefB.ChainSelector)
+	tokenA2, err := adp.AddressRefToBytes(tokenRefA)
 	require.NoError(t, err)
-	a2c, err := mig.GetRemotePools(*e, tokenRefA.ChainSelector, poolA2, tokenRefC.ChainSelector)
+	a2b, err := mig.GetRemotePools(*e, tokenRefA.ChainSelector, poolA2, tokenA2, tokenRefB.ChainSelector)
+	require.NoError(t, err)
+	a2c, err := mig.GetRemotePools(*e, tokenRefA.ChainSelector, poolA2, tokenA2, tokenRefC.ChainSelector)
 	require.NoError(t, err)
 
 	// Check that A2's remote pools for B and C include the newly-migrated B2 and C2 pools, respectively. This is the reverse propagation check.

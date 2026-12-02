@@ -32,6 +32,12 @@ import (
 	cldf_ops "github.com/smartcontractkit/chainlink-deployments-framework/operations"
 )
 
+// ErrCLLTimelockNotConfigured indicates that no CLL RBACTimelock ref exists in the datastore for a
+// chain. Callers use errors.Is to distinguish this legitimate "no timelock" state (skip) from an
+// existing-but-unresolvable ref, which surfaces as a different error (fail closed). Without this the
+// datastore lookup collapses both into one indistinguishable error.
+var ErrCLLTimelockNotConfigured = errors.New("no CLL timelock configured")
+
 var (
 	_ tokensapi.TokenAdminRoleAdapter = &EVMTokenBase{}
 	_ tokensapi.TokenRefResolver      = &EVMTokenBase{}
@@ -235,6 +241,8 @@ func (a *EVMTokenBase) ResolveTokenRef(b cldf_ops.Bundle, chains cldf_chain.Bloc
 // EVMTokenBase is registered at v1.0.0 so callers that only need token deployment (DeployToken,
 // DeployTokenVerify) can obtain a valid adapter without importing a pool-version package.
 
+// MigrateLockReleasePoolLiquiditySequence returns nil: a pool version without its own liquidity
+// migration source is rejected as an unsupported migration source.
 func (a *EVMTokenBase) MigrateLockReleasePoolLiquiditySequence() *cldf_ops.Sequence[tokensapi.MigrateLockReleasePoolLiquidityInput, sequences.OnChainOutput, cldf_chain.BlockChains] {
 	return nil
 }
@@ -279,6 +287,28 @@ func (a *EVMTokenBase) IsBurnMintPoolType(poolType string) bool {
 // IsLockReleasePoolType returns true if the pool type is one of the lock-release variants (standard or siloed).
 func (a *EVMTokenBase) IsLockReleasePoolType(poolType string) bool {
 	return cciputils.IsLockReleasePoolType(poolType)
+}
+
+// IsLegacyLockReleasePoolType returns true if the pool type is a legacy lock-release variant that can be
+// migrated from. It is broader than IsLockReleasePoolType: it also accepts the v1.5.0
+// LockReleaseTokenPoolAndProxy and the v1.6.0 SiloedWithUnsiloedXERC20GroupTokenPool, both of which
+// are valid migration sources but excluded from the deploy dispatch predicate.
+func (a *EVMTokenBase) IsLegacyLockReleasePoolType(poolType string) bool {
+	return a.IsLockReleasePoolType(poolType) ||
+		poolType == cciputils.LockReleaseTokenPoolAndProxy.String() ||
+		poolType == cciputils.SiloedWithUnsiloedXERC20GroupTokenPool.String()
+}
+
+// GetTypeAndVersion reads typeAndVersion() from addr.
+func (a *EVMTokenBase) GetTypeAndVersion(b cldf_ops.Bundle, chain evm.Chain, addr common.Address) (type_and_version.TypeAndVersion, error) {
+	report, err := cldf_ops.ExecuteOperation(b, type_and_version.GetTypeAndVersion, chain, contract.FunctionInput[struct{}]{
+		ChainSelector: chain.Selector,
+		Address:       addr,
+	})
+	if err != nil {
+		return type_and_version.TypeAndVersion{}, fmt.Errorf("failed to get typeAndVersion from %s: %w", addr, err)
+	}
+	return report.Output, nil
 }
 
 // IsBurnMintTokenType returns true if the token type is one of the burn-mint variants (ERC20 or ERC677).
@@ -419,13 +449,87 @@ func (a *EVMTokenBase) GetTokenAdminRegistryRef(e deployment.Environment, chainS
 	return ref, nil
 }
 
-// GetTimelockAddressCLL looks up the timelock (RBACTimelock) address from the datastore using the CLL qualifier.
+// UnregisterToken unregisters a token from the TokenAdminRegistry by setting its pool to
+// address(0). The write is gated by the token's TAR Administrator via the SetPool operation's
+// IsAllowedCaller. The caller is responsible for the read-check guard (only unregister when the
+// token's current active pool is the pool being removed) before executing this sequence.
+func (a *EVMTokenBase) UnregisterToken() *cldf_ops.Sequence[tokensapi.UnregisterTokenSequenceInput, sequences.OnChainOutput, cldf_chain.BlockChains] {
+	return cldf_ops.NewSequence(
+		"evm-base:unregister-token",
+		cciputils.Version_1_0_0,
+		"Unregister a token from the TokenAdminRegistry by setting its pool to address(0)",
+		func(b cldf_ops.Bundle, chains cldf_chain.BlockChains, input tokensapi.UnregisterTokenSequenceInput) (sequences.OnChainOutput, error) {
+			chain, ok := chains.EVMChains()[input.Selector]
+			if !ok {
+				return sequences.OnChainOutput{}, fmt.Errorf("chain with selector %d not defined", input.Selector)
+			}
+
+			token, err := a.ParseNonZeroAddressRef(input.ExistingDataStore, input.TokenRef, input.Selector)
+			if err != nil {
+				return sequences.OnChainOutput{}, fmt.Errorf("failed to parse token address from ref %v on chain %d: %w", input.TokenRef, input.Selector, err)
+			}
+
+			var registryAddr common.Address
+			for _, override := range []datastore.AddressRef{input.RegistryRef} {
+				if !datastore_utils.IsAddressRefEmpty(override) {
+					if addr, err := datastore_utils.FindAndFormatRef(input.ExistingDataStore, override, input.Selector, datastore_utils_evm.ToNonZeroEVMAddress); err == nil {
+						registryAddr = addr
+						break
+					}
+				}
+			}
+			if registryAddr == (common.Address{}) {
+				registryAddr, err = a.GetTokenAdminRegistryAddress(input.ExistingDataStore, input.Selector)
+				if err != nil {
+					return sequences.OnChainOutput{}, fmt.Errorf("failed to resolve TokenAdminRegistry on chain %d: %w", input.Selector, err)
+				}
+			}
+
+			report, err := cldf_ops.ExecuteOperation(
+				b,
+				tarops.SetPool, chain,
+				contract.FunctionInput[tarops.SetPoolArgs]{
+					ChainSelector: input.Selector,
+					Address:       registryAddr,
+					Args: tarops.SetPoolArgs{
+						TokenAddress:     token,
+						TokenPoolAddress: common.Address{},
+					},
+				},
+			)
+			if err != nil {
+				return sequences.OnChainOutput{}, fmt.Errorf("failed to unregister token %s from registry %s on chain %d: %w", token.Hex(), registryAddr.Hex(), input.Selector, err)
+			}
+
+			var result sequences.OnChainOutput
+			batchOp, err := contract.NewBatchOperationFromWrites([]contract.WriteOutput{report.Output})
+			if err != nil {
+				return sequences.OnChainOutput{}, fmt.Errorf("failed to create batch operation from unregister write: %w", err)
+			}
+			result.BatchOps = append(result.BatchOps, batchOp)
+			return result, nil
+		},
+	)
+}
+
+// GetTimelockAddressCLL looks up the timelock (RBACTimelock) address from the datastore using the CLL
+// qualifier. It returns ErrCLLTimelockNotConfigured (matchable via errors.Is) when no such ref exists,
+// and a distinct wrapped error when a ref exists but cannot be resolved (ambiguous/malformed/zero).
 func (a *EVMTokenBase) GetTimelockAddressCLL(ds datastore.DataStore, selector uint64) (common.Address, error) {
 	filter := datastore.AddressRef{
 		ChainSelector: selector,
 		Type:          datastore.ContractType(cciputils.RBACTimelock),
 		Version:       cciputils.Version_1_0_0,
 		Qualifier:     cciputils.CLLQualifier,
+	}
+
+	if len(ds.Addresses().Filter(
+		datastore.AddressRefByChainSelector(selector),
+		datastore.AddressRefByType(filter.Type),
+		datastore.AddressRefByVersion(filter.Version),
+		datastore.AddressRefByQualifier(filter.Qualifier),
+	)) == 0 {
+		return common.Address{}, fmt.Errorf("%w on chain %d", ErrCLLTimelockNotConfigured, selector)
 	}
 
 	addr, err := a.ParseNonZeroAddressRef(ds, filter, selector)
