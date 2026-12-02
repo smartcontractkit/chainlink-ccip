@@ -869,6 +869,18 @@ func ApplyTokenTransferFeeConfigOnFeeQuoter(
 	return result.Output.BatchOps, result.ExecutionReports, nil
 }
 
+// remoteDestTokenBytes resolves the bytes a local pool stores as its remote
+// token for sends to the remote family: the destination-side encoding when
+// the remote adapter implements DestTokenBytesProvider (e.g. Stellar strkeys
+// under CCIP receiver Option B), else AddressRefToBytes. The remote POOL slot
+// is unaffected — pool entries keep AddressRefToBytes (raw/native ids).
+func remoteDestTokenBytes(adapter TokenAdapter, ref datastore.AddressRef) ([]byte, error) {
+	if p, ok := adapter.(DestTokenBytesProvider); ok {
+		return p.DestTokenRefToBytes(ref)
+	}
+	return adapter.AddressRefToBytes(ref)
+}
+
 func convertRemoteChainConfig(
 	e cldf.Environment,
 	chainSelector uint64,
@@ -929,7 +941,7 @@ func convertRemoteChainConfig(
 			if err != nil {
 				return outCfg, fmt.Errorf("failed to resolve remote token after derivation %s: %w", derivedTokenAddr, err)
 			}
-			outCfg.RemoteToken, err = remoteAdapter.AddressRefToBytes(resolvedRef)
+			outCfg.RemoteToken, err = remoteDestTokenBytes(remoteAdapter, resolvedRef)
 			if err != nil {
 				return outCfg, fmt.Errorf("failed to convert resolved remote token to bytes %s: %w", derivedTokenAddr, err)
 			}
@@ -939,7 +951,7 @@ func convertRemoteChainConfig(
 			if err != nil {
 				return outCfg, fmt.Errorf("failed to resolve remote token ref %s: %w", datastore_utils.SprintRef(*inCfg.RemoteToken), err)
 			}
-			outCfg.RemoteToken, err = remoteAdapter.AddressRefToBytes(resolvedRef)
+			outCfg.RemoteToken, err = remoteDestTokenBytes(remoteAdapter, resolvedRef)
 			if err != nil {
 				return outCfg, fmt.Errorf("failed to convert remote token ref %s to bytes: %w", datastore_utils.SprintRef(*inCfg.RemoteToken), err)
 			}

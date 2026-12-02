@@ -250,6 +250,21 @@ type TokenPoolMigrator interface {
 	GetRemotePools(e deployment.Environment, chainSelector uint64, poolAddr, tokenAddr []byte, remoteSelector uint64) ([][]byte, error)
 }
 
+// DestTokenBytesProvider is an OPTIONAL interface a TokenAdapter may implement
+// when the bytes a local pool stores as its REMOTE TOKEN differ from
+// AddressRefToBytes. AddressRefToBytes feeds both the remote POOL slot (the
+// raw/native id, used to authenticate incoming messages) and the remote TOKEN
+// slot (the destination token a local pool reports on sends to that family).
+// Families where those encodings differ — Stellar under CCIP receiver Option B
+// stores the remote token as its ASCII strkey while remote pool entries stay
+// raw ids — implement this so the token slot gets the destination-side form.
+// Adapters that don't implement it keep AddressRefToBytes for both slots.
+type DestTokenBytesProvider interface {
+	// DestTokenRefToBytes converts a remote token AddressRef to the bytes the
+	// local pool stores as its remote/destination token for sends to that family.
+	DestTokenRefToBytes(ref datastore.AddressRef) ([]byte, error)
+}
+
 // TokenAdapter defines the interface that each chain family + token pool version combo must implement to support cross-chain token configuration.
 type TokenAdapter interface {
 	// ConfigureTokenForTransfersSequence returns a sequence that configures a token pool for cross-chain transfers.
