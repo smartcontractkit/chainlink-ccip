@@ -56,9 +56,10 @@ type PoolConfigUpdate struct {
 	// Router, if set, is the desired router address for the pool, in the chain family's own
 	// address format. The chain adapter validates it and rejects the family's zero address.
 	//
-	// EVM only. Solana has a single router program per chain (it doubles as the OnRamp and the
-	// token admin registry) that is upgraded in place, so repointing a pool at a different
-	// router is not a meaningful operation there; the Solana adapter rejects a non-nil Router.
+	// EVM supports it. Solana v2 supports it too: the pool program's AdminUpdateTokenPool account
+	// is mutable and the adapter requires the pool owner to be the program upgrade authority.
+	// Solana v1.6 rejects it, because pool programs before solana-v1.6.2 declared that account
+	// without `mut`, so set_router would silently discard the write.
 	Router *string `yaml:"router,omitempty" json:"router,omitempty"`
 	// Remotes lists per-lane configuration updates.
 	Remotes []RemoteConfigUpdate `yaml:"remotes,omitempty" json:"remotes,omitempty"`
