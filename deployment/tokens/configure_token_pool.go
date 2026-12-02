@@ -39,9 +39,10 @@ type ConfigureTokenPoolPerChain struct {
 
 // PoolConfigUpdate describes a partial configuration update for a single token pool.
 // Every field other than TokenPoolRef is optional: absent fields leave on-chain state
-// untouched. To clear an admin value, provide it explicitly (e.g. the zero address).
-// Router cannot be cleared: token pools revert on a zero router, and the chain adapter
-// rejects one up front.
+// untouched. To clear an admin value, provide it explicitly (e.g. the zero address);
+// Solana pools cannot clear the rate limit admin, and the Solana adapter rejects the
+// zero address. Router cannot be cleared: token pools revert on a zero router, and the
+// chain adapter rejects one up front.
 type PoolConfigUpdate struct {
 	// TokenPoolRef is a reference to the token pool in the datastore. For Solana, this must be
 	// the pool's config PDA, not the pool program ID: a Solana pool address is a program ID
