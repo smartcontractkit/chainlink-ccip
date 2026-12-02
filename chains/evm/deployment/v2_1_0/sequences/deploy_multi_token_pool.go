@@ -17,6 +17,7 @@ import (
 	mcms_types "github.com/smartcontractkit/mcms/types"
 
 	adapters_v1_0_0 "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/adapters"
+	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/operations/type_and_version"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_1_0/operations/burn_mint_multi_token_pool"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_1_0/operations/connection_policy_store"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_1_0/operations/fee_policy_store"
@@ -432,6 +433,24 @@ func checkReusedStoresOnChain(
 		)
 		if err != nil {
 			return fmt.Errorf("failed to read the authorized callers of recorded %s at %s on chain %d; the address is not a deployed %s: %w", store.name, ref.Address, chain.Selector, store.name, err)
+		}
+		// The three stores have the same caller and owner reads, so only typeAndVersion tells them
+		// apart. A new PoolConfigManager keeps these addresses as immutable constructor arguments.
+		typeAndVersion, err := cldf_ops.ExecuteOperation(
+			b,
+			type_and_version.GetTypeAndVersion,
+			chain,
+			contract.FunctionInput[struct{}]{ChainSelector: chain.Selector, Address: address},
+			cldf_ops.WithForceExecute[contract.FunctionInput[struct{}], evm.Chain](),
+		)
+		if err != nil {
+			return fmt.Errorf("failed to read typeAndVersion of recorded %s at %s on chain %d: %w", store.name, ref.Address, chain.Selector, err)
+		}
+		if typeAndVersion.Output.Type != store.contractType || !typeAndVersion.Output.Version.Equal(store.version) {
+			return fmt.Errorf(
+				"recorded %s at %s on chain %d reports typeAndVersion %s %s, expected %s %s",
+				store.name, ref.Address, chain.Selector, typeAndVersion.Output.Type, typeAndVersion.Output.Version, store.contractType, store.version,
+			)
 		}
 		if recordedManager != nil && slices.Contains(callers.Output, *recordedManager) {
 			continue

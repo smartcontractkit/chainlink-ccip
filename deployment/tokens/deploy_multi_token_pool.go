@@ -16,6 +16,7 @@ import (
 	cldf_ops "github.com/smartcontractkit/chainlink-deployments-framework/operations"
 	mcms_types "github.com/smartcontractkit/mcms/types"
 
+	"github.com/smartcontractkit/chainlink-ccip/deployment/deploy"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/changesets"
 	datastore_utils "github.com/smartcontractkit/chainlink-ccip/deployment/utils/datastore"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/mcms"
@@ -79,6 +80,13 @@ func makeVerifyDeployMultiTokenPools(registry *MultiTokenPoolAdapterRegistry, mc
 			admin, selectedTimelockAddress, err := resolveMultiTokenPoolAdmin(e, mcmsRegistry, selector, family, chainCfg.Admin, mcmsInput)
 			if err != nil {
 				return err
+			}
+			// Apply builds the store authorization proposal only after every chain has deployed.
+			// Read the selected MCMS here so that a missing proposer fails before any deployment.
+			if mcmsReader, ok := mcmsRegistry.GetMCMSReader(family); ok && selectedTimelockAddress != "" {
+				if _, err := mcmsReader.GetChainMetadata(e, selector, mcmsInput); err != nil {
+					return fmt.Errorf("failed to resolve MCMS metadata for chain selector %d: %w", selector, err)
+				}
 			}
 			if err := adapter.ValidateDeployMultiTokenPool(e, DeployMultiTokenPoolInput{
 				ChainSelector:           selector,
@@ -145,7 +153,16 @@ func makeApplyDeployMultiTokenPools(registry *MultiTokenPoolAdapterRegistry, mcm
 				existing, err := e.DataStore.Addresses().Get(ref.Key())
 				switch {
 				case err == nil:
-					if existing.Address != ref.Address {
+					// Compare normalized addresses so that a lowercase EVM address matches its checksummed form.
+					recorded, err := deploy.TryNormalizeAddressRef(selector, existing)
+					if err != nil {
+						return fail(fmt.Errorf("failed to normalize the existing datastore address of %s on chain selector %d: %w", datastore_utils.SprintRef(existing), selector, err))
+					}
+					deployed, err := deploy.TryNormalizeAddressRef(selector, ref)
+					if err != nil {
+						return fail(fmt.Errorf("failed to normalize the deployed address of %s on chain selector %d: %w", datastore_utils.SprintRef(ref), selector, err))
+					}
+					if recorded.Address != deployed.Address {
 						return fail(fmt.Errorf("%s on chain selector %d conflicts with the existing datastore address %s", datastore_utils.SprintRef(ref), selector, existing.Address))
 					}
 					continue

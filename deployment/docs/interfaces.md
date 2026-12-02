@@ -115,7 +115,7 @@ A resolver may tag reconstructed refs with the label `tokens.ArtificialAddressRe
 
 ### MultiTokenPoolAdapter
 
-Multi-token pools use a separate adapter because they are deployed independently of any particular token. `DeployMultiTokenPool()` returns the sequence that deploys the policy stores, PoolConfigManager, and pool on one chain and authorizes the manager on its stores. Token registration, policy configuration, roles, and ownership are separate workflows.
+Multi-token pools use a separate adapter because they are deployed independently of any particular token. `DeployMultiTokenPool()` returns the sequence that deploys the policy stores, PoolConfigManager, and pool on one chain. `AuthorizeMultiTokenPool()` returns the sequence that authorizes the manager on its stores. Token registration, policy configuration, roles, and ownership are separate workflows.
 
 ### CurseAdapter / CurseSubjectAdapter
 

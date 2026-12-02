@@ -403,6 +403,22 @@ func TestDeployMultiTokenPoolsPropagatesTimelockReaderErrors(t *testing.T) {
 	require.Empty(t, out.Reports)
 }
 
+func TestDeployMultiTokenPoolsVerifyRejectsUnreadableMCMSForSelectedTimelock(t *testing.T) {
+	mcmsRegistry := changesets.NewMCMSReaderRegistry()
+	mcmsRegistry.RegisterMCMSReader(chain_selectors.FamilyEVM, &mockMultiTokenPoolMCMSReader{
+		timelockRef: datastore.AddressRef{
+			ChainSelector: multiTokenPoolTestChainSelector,
+			Address:       "0x0000000000000000000000000000000000000003",
+		},
+		chainMetadataErr: errors.New("proposer multisig not found"),
+	})
+	changeset := tokens.DeployMultiTokenPools(newMultiTokenPoolTestRegistry(&mockMultiTokenPoolAdapter{}), mcmsRegistry)
+
+	err := changeset.VerifyPreconditions(newMockMultiTokenPoolEnvironment(t), newMultiTokenPoolTestConfig(multiTokenPoolTestChainSelector))
+	require.ErrorContains(t, err, "failed to resolve MCMS metadata")
+	require.ErrorContains(t, err, "proposer multisig not found")
+}
+
 func TestDeployMultiTokenPoolsApplyReplaysDeploymentAndReauthorizesWithSameReporter(t *testing.T) {
 	const (
 		deploymentSequenceID    = "mock-deploy-multi-token-pool-replay"

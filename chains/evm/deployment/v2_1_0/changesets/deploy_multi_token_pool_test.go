@@ -2,6 +2,7 @@ package changesets_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/Masterminds/semver/v3"
@@ -1091,4 +1092,63 @@ func TestDeployMultiTokenPoolVerifyComparesReusedPoolRouterAndRMNProxy(t *testin
 			require.ErrorContains(t, err, test.expectedErr)
 		})
 	}
+}
+
+func TestDeployMultiTokenPoolRejectsStoreRecordedAsAnotherStoreType(t *testing.T) {
+	e, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{multiTokenPoolEVMTestChainSel}))
+	require.NoError(t, err)
+	prerequisites := deployMultiTokenPoolPrerequisites(t, e)
+	chain := e.BlockChains.EVMChains()[multiTokenPoolEVMTestChainSel]
+	qualifier := "customer-a"
+	feeStoreRef, err := contract.MaybeDeployContract(e.OperationsBundle, fee_policy_store.Deploy, chain, contract.DeployInput[fee_policy_store.ConstructorArgs]{
+		ChainSelector:  multiTokenPoolEVMTestChainSel,
+		TypeAndVersion: cldf.NewTypeAndVersion(fee_policy_store.ContractType, *fee_policy_store.Version),
+		Qualifier:      &qualifier,
+	}, nil)
+	require.NoError(t, err)
+
+	// The stores share their caller and owner reads, so a FeePolicyStore recorded as the
+	// ConnectionPolicyStore passes both. The manager would then be wired to the wrong store forever.
+	mislabeledRef := feeStoreRef
+	mislabeledRef.Type = datastore.ContractType(connection_policy_store.ContractType)
+	installMultiTokenPoolDataStore(t, e, append(prerequisites, mislabeledRef))
+	nonceBefore, err := chain.Client.PendingNonceAt(t.Context(), chain.DeployerKey.From)
+	require.NoError(t, err)
+
+	changeset := tokens.DeployMultiTokenPools(tokens.GetMultiTokenPoolAdapterRegistry(), changeset_utils.NewMCMSReaderRegistry())
+	cfg := multiTokenPoolTestConfig(chain.DeployerKey.From.Hex())
+	err = changeset.VerifyPreconditions(*e, cfg)
+	require.ErrorContains(t, err, "reports typeAndVersion FeePolicyStore 2.1.0")
+	_, err = changeset.Apply(*e, cfg)
+	require.ErrorContains(t, err, "reports typeAndVersion FeePolicyStore 2.1.0")
+	nonceAfter, err := chain.Client.PendingNonceAt(t.Context(), chain.DeployerKey.From)
+	require.NoError(t, err)
+	require.Equal(t, nonceBefore, nonceAfter, "a mislabeled reused store must not allow dependent deployments")
+}
+
+func TestDeployMultiTokenPoolsAcceptsLowercaseRecordedAddresses(t *testing.T) {
+	e, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{multiTokenPoolEVMTestChainSel}))
+	require.NoError(t, err)
+	prerequisites := deployMultiTokenPoolPrerequisites(t, e)
+	admin := e.BlockChains.EVMChains()[multiTokenPoolEVMTestChainSel].DeployerKey.From.Hex()
+	firstOut := applyMultiTokenPoolDeployment(t, e, admin)
+	firstRefs, err := firstOut.DataStore.Addresses().Fetch()
+	require.NoError(t, err)
+
+	// Record the stack in lowercase. The rerun keeps the same reporter, so it replays the
+	// checksummed addresses of the first run.
+	ds := datastore.NewMemoryDataStore()
+	for _, ref := range prerequisites {
+		require.NoError(t, ds.Addresses().Add(ref))
+	}
+	for _, ref := range firstRefs {
+		ref.Address = strings.ToLower(ref.Address)
+		require.NoError(t, ds.Addresses().Add(ref))
+	}
+	e.DataStore = ds.Seal()
+
+	secondOut := applyMultiTokenPoolDeployment(t, e, admin)
+	secondRefs, err := secondOut.DataStore.Addresses().Fetch()
+	require.NoError(t, err)
+	require.Empty(t, secondRefs)
 }
