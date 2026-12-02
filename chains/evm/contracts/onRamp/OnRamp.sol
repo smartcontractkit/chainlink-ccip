@@ -1074,7 +1074,8 @@ contract OnRamp is IEVM2AnyOnRampClient, ITypeAndVersion, Ownable2StepMsgSender 
 
     (uint32 updatedGasLimitSum, uint256 execCostInUSDCents, uint256 feeTokenPrice, uint256 percentMultiplier) = IFeeQuoter(
         s_dynamicConfig.feeQuoter
-      ).quoteGasForExec(destChainSelector, gasLimitSum, bytesOverheadSum, message.feeToken);
+      )
+      .quoteGasForExec(destChainSelector, gasLimitSum, bytesOverheadSum, message.feeToken);
 
     // Example:
     // - feeTokenPrice = $15 = 15e18
