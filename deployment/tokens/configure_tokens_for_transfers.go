@@ -391,17 +391,27 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 				if err != nil {
 					return nil, nil, nil, fmt.Errorf("failed to derive remote token decimals for remote chain selector %d: %w", remoteSelector, err)
 				}
+				// The new pool's RemoteToken slot carries the remote family's
+				// destination-side encoding (DestTokenBytesProvider), resolved
+				// from the ref — NOT the legacy pool's stored bytes, which are
+				// the pre-existing convention and may predate a family's split
+				// encoding. The legacy bytes stay in use above for the legacy
+				// migrator and derivation APIs, which operate on native bytes.
+				remoteDestToken, err := remoteDestTokenBytes(remoteAdapter, remoteTokenRef)
+				if err != nil {
+					return nil, nil, nil, fmt.Errorf("failed to convert remote token to dest bytes for remote chain selector %d: %w", remoteSelector, err)
+				}
 				var rc RemoteChainConfig[[]byte, string]
 				if rc, ok = remoteChains[remoteSelector]; ok {
 					if len(rc.RemoteToken) == 0 && len(rc.RemotePool) == 0 {
 						rc.RemoteDecimals = remoteTokenDecimals
-						rc.RemoteToken = remoteTokenBytes
+						rc.RemoteToken = remoteDestToken
 						rc.RemotePool = remotePoolBytes
 					}
 				} else {
 					rc = RemoteChainConfig[[]byte, string]{
 						RemoteDecimals: remoteTokenDecimals,
-						RemoteToken:    remoteTokenBytes,
+						RemoteToken:    remoteDestToken,
 						RemotePool:     remotePoolBytes,
 					}
 				}
@@ -510,9 +520,18 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 		// on that upgrade will discover B_new as the active pool on chain B and handle those imports at that
 		// time through the normal forward flow.
 		if len(discoveredRemotes) > 0 {
+			// Native form: DeriveTokenPoolCounterpart operates on native bytes.
 			migratedTokenBytes, err := adapter.AddressRefToBytes(fullTokenRef)
 			if err != nil {
 				return nil, nil, nil, fmt.Errorf("failed to convert token ref to bytes for reverse propagation on chain selector %d: %w", selector, err)
+			}
+			// Destination-side form: what a peer pool stores as its RemoteToken
+			// for sends to this chain (families whose dest-token encoding
+			// differs from native, e.g. Stellar strkeys, provide it via
+			// DestTokenBytesProvider).
+			migratedDestTokenBytes, err := remoteDestTokenBytes(adapter, fullTokenRef)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("failed to convert token ref to dest bytes for reverse propagation on chain selector %d: %w", selector, err)
 			}
 
 			// Counterparts must store the new pool in its counterpart form (e.g. the Solana pool config PDA as
@@ -583,14 +602,16 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 					RemoteChains: map[uint64]RemoteChainConfig[[]byte, string]{
 						selector: {
 							// The remote TOKEN is left-padded to 32 bytes to match the forward-path convention (see
-							// convertRemoteChainConfig). However, The remote POOL is intentionally NOT padded here.
+							// convertRemoteChainConfig) and carries the migrating chain's DESTINATION-side encoding
+							// (remoteDestTokenBytes) — the peer stores it as its remote token for sends back to this
+							// chain. However, The remote POOL is intentionally NOT padded here.
 							// Each counterpart adapter normalizes the RemotePool to its own expected on-chain form.
 							// For example, the EVM code left-pads pool addresses to 32-bytes for `addRemotePool( )`
 							// whereas Solana passes raw 20-byte EVM addresses to `AppendRemotePoolAddresses( )`. As
 							// a result, it'd be incorrect to pad the pool here since it would leak *32-byte-padded*
 							// addresses into Solana's append and break EVM > Solana transfers with an error such as
 							// `InvalidSourcePoolAddress`.
-							RemoteToken: common.LeftPadBytes(migratedTokenBytes, 32),
+							RemoteToken: common.LeftPadBytes(migratedDestTokenBytes, 32),
 							RemotePool:  migratedPoolBytes,
 						},
 					},
@@ -934,37 +955,41 @@ func convertRemoteChainConfig(
 		// derived from on chain data (and hence more reliable). If it fails, then we fall back to using the token ref provided
 		// in the input and try to resolve it from the datastore first (to avoid RPC calls) then fall back to on chain data.
 		derivedTokenAddr, deriveErr := remoteAdapter.DeriveTokenAddress(e, remoteChainSelector, fullRemotePoolRef)
+		var resolvedTokenRef datastore.AddressRef
 		switch {
 		case deriveErr == nil:
 			e.Logger.Infof("Successfully derived remote token address %s for remote chain selector %d from remote pool ref %s", derivedTokenAddr, remoteChainSelector, datastore_utils.SprintRef(fullRemotePoolRef))
-			resolvedRef, err := ResolveTokenRef(e, tokenAdapterRegistry, remoteChainSelector, datastore.AddressRef{ChainSelector: remoteChainSelector, Address: derivedTokenAddr})
+			resolvedTokenRef, err = ResolveTokenRef(e, tokenAdapterRegistry, remoteChainSelector, datastore.AddressRef{ChainSelector: remoteChainSelector, Address: derivedTokenAddr})
 			if err != nil {
 				return outCfg, fmt.Errorf("failed to resolve remote token after derivation %s: %w", derivedTokenAddr, err)
 			}
-			outCfg.RemoteToken, err = remoteDestTokenBytes(remoteAdapter, resolvedRef)
-			if err != nil {
-				return outCfg, fmt.Errorf("failed to convert resolved remote token to bytes %s: %w", derivedTokenAddr, err)
-			}
 		case inCfg.RemoteToken != nil:
 			e.Logger.Infof("Derivation of remote token address failed for remote chain selector %d (%s). Falling back to resolving remote token from provided token ref %s", remoteChainSelector, deriveErr.Error(), datastore_utils.SprintRef(*inCfg.RemoteToken))
-			resolvedRef, err := ResolveTokenRef(e, tokenAdapterRegistry, remoteChainSelector, *inCfg.RemoteToken)
+			resolvedTokenRef, err = ResolveTokenRef(e, tokenAdapterRegistry, remoteChainSelector, *inCfg.RemoteToken)
 			if err != nil {
 				return outCfg, fmt.Errorf("failed to resolve remote token ref %s: %w", datastore_utils.SprintRef(*inCfg.RemoteToken), err)
-			}
-			outCfg.RemoteToken, err = remoteDestTokenBytes(remoteAdapter, resolvedRef)
-			if err != nil {
-				return outCfg, fmt.Errorf("failed to convert remote token ref %s to bytes: %w", datastore_utils.SprintRef(*inCfg.RemoteToken), err)
 			}
 		default:
 			return outCfg, fmt.Errorf("failed to derive remote token address and no remote token ref provided for remote chain selector %d: %w", remoteChainSelector, deriveErr)
 		}
+		// The derivation APIs below operate on the remote family's NATIVE token
+		// bytes (e.g. Solana PublicKeyFromBytes / PDA seeds); only the stored
+		// RemoteToken field carries the destination-side form.
+		nativeRemoteToken, err := remoteAdapter.AddressRefToBytes(resolvedTokenRef)
+		if err != nil {
+			return outCfg, fmt.Errorf("failed to convert remote token to native bytes for remote chain selector %d: %w", remoteChainSelector, err)
+		}
+		outCfg.RemoteToken, err = remoteDestTokenBytes(remoteAdapter, resolvedTokenRef)
+		if err != nil {
+			return outCfg, fmt.Errorf("failed to convert remote token to bytes for remote chain selector %d: %w", remoteChainSelector, err)
+		}
 
 		outCfg.RemoteToken = common.LeftPadBytes(outCfg.RemoteToken, 32)
-		outCfg.RemoteDecimals, err = remoteAdapter.DeriveTokenDecimals(e, remoteChainSelector, fullRemotePoolRef, outCfg.RemoteToken)
+		outCfg.RemoteDecimals, err = remoteAdapter.DeriveTokenDecimals(e, remoteChainSelector, fullRemotePoolRef, nativeRemoteToken)
 		if err != nil {
 			return outCfg, fmt.Errorf("failed to get remote token decimals for remote chain selector %d: %w", remoteChainSelector, err)
 		}
-		outCfg.RemotePool, err = remoteAdapter.DeriveTokenPoolCounterpart(e, remoteChainSelector, outCfg.RemotePool, outCfg.RemoteToken)
+		outCfg.RemotePool, err = remoteAdapter.DeriveTokenPoolCounterpart(e, remoteChainSelector, outCfg.RemotePool, nativeRemoteToken)
 		if err != nil {
 			return outCfg, fmt.Errorf("failed to derive remote pool counterpart for remote chain selector %d: %w", remoteChainSelector, err)
 		}
