@@ -33,7 +33,6 @@ contract LombardVerifier is BaseVerifier, Ownable2StepMsgSender {
   error InvalidMessageVersion(uint8 expected, uint8 actual);
   error InvalidCCVVersion(bytes4 expected, bytes4 actual);
   error TokenNotSupported(address token);
-  error InvalidTokenPayload();
   error MustTransferTokens();
   error InvalidVerifierResults();
   error InvalidToken(bytes32 expected, bytes32 actual);
