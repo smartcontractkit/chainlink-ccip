@@ -160,6 +160,14 @@ func verifyExistingLaneVersion(e deployment.Environment, evmChain evm.Chain, cha
 	if err != nil {
 		return fmt.Errorf("error fetching router address ref for chain %d: %w", chainSelector, err)
 	}
+	newOnRampAddr, err := datastore_utils.FindAndFormatRef(e.DataStore, datastore.AddressRef{
+		ChainSelector: chainSelector,
+		Type:          datastore.ContractType(onrampops.ContractType),
+		Version:       onrampops.Version,
+	}, chainSelector, evm_datastore_utils.ToEVMAddress)
+	if err != nil {
+		return fmt.Errorf("error fetching onRamp %s address ref for chain %d: %w", onrampops.Version, chainSelector, err)
+	}
 	// get onRamp for remote chains
 	for _, remoteChainSelector := range remoteChains {
 		onRampOnRouterOut, err := cldf_ops.ExecuteOperation(e.OperationsBundle, routerops.GetOnRamp,
@@ -175,6 +183,11 @@ func verifyExistingLaneVersion(e deployment.Environment, evmChain evm.Chain, cha
 			return fmt.Errorf("precondition failed for chain %d and remote chain %d: "+
 				"expected to find an onRamp configured on the Router for the remote chain, but got zero address. "+
 				"Please configure lanes with the prod Router first before migrating", chainSelector, remoteChainSelector)
+		}
+		// The lane is already migrated. Re-running only re-applies the router-dependent config
+		// (e.g. repoints a CommitteeVerifier left on the TestRouter by an earlier migration).
+		if onRampOnRouterOut.Output == newOnRampAddr {
+			continue
 		}
 		_, onRampVersion, err := utils.TypeAndVersion(onRampOnRouterOut.Output, evmChain.Client)
 		if err != nil {
@@ -453,6 +466,11 @@ func (r *LaneMigrator) UpdateVersionWithRouter() *cldf_ops.Sequence[deploy.RampU
 				return sequences.OnChainOutput{}, fmt.Errorf("error applying destChainConfig update to fee quoter: %w", err)
 			}
 			writes = append(writes, fqDestChainUpdateRep.Output)
+			cvWrites, err := updateCommitteeVerifierRouters(b, c, tempDS, input.ChainSelector, input.RemoteChainSelectors, routerAddr)
+			if err != nil {
+				return sequences.OnChainOutput{}, err
+			}
+			writes = append(writes, cvWrites...)
 			usdcProxyWrites, err := updateUSDCTokenPoolProxyMechanismsToCCTPV2WithCCV(b, c, tempDS, input.ChainSelector, input.RemoteChainSelectors)
 			if err != nil {
 				return sequences.OnChainOutput{}, err
@@ -466,6 +484,66 @@ func (r *LaneMigrator) UpdateVersionWithRouter() *cldf_ops.Sequence[deploy.RampU
 				BatchOps: []mcms_types.BatchOperation{batchOp},
 			}, nil
 		})
+}
+
+// updateCommitteeVerifierRouters points each CommitteeVerifier's remote chain config at routerAddr.
+// The verifier checks that its caller is router.getOnRamp(dest) (outbound) or router.isOffRamp(source)
+// (inbound), so it must use the same router as the ramps. Lanes staged behind the TestRouter would
+// otherwise keep the verifier on the TestRouter after migration. Only the router field changes; the
+// remaining fields are carried over from the current on-chain config. Remotes that are unconfigured
+// on a verifier (router == 0) or already on routerAddr are skipped.
+func updateCommitteeVerifierRouters(
+	b cldf_ops.Bundle,
+	chain evm.Chain,
+	ds datastore.DataStore,
+	chainSelector uint64,
+	remoteChainSelectors []uint64,
+	routerAddr common.Address,
+) ([]contract.WriteOutput, error) {
+	cvRefs := ds.Addresses().Filter(
+		datastore.AddressRefByChainSelector(chainSelector),
+		datastore.AddressRefByType(datastore.ContractType(committee_verifier.ContractType)),
+		datastore.AddressRefByVersion(committee_verifier.Version),
+	)
+	var writes []contract.WriteOutput
+	for _, cvRef := range cvRefs {
+		cvAddr, err := evm_datastore_utils.ToEVMAddress(cvRef)
+		if err != nil {
+			return nil, fmt.Errorf("error formatting CommitteeVerifier address ref %s: %w", cvRef.Address, err)
+		}
+		var args []committee_verifier.RemoteChainConfigArgs
+		for _, remoteChainSelector := range remoteChainSelectors {
+			cur, err := cldf_ops.ExecuteOperation(b, committee_verifier.GetRemoteChainConfig, chain, contract.FunctionInput[uint64]{
+				ChainSelector: chainSelector,
+				Address:       cvAddr,
+				Args:          remoteChainSelector,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("error fetching remote chain config for remote chain %d from CommitteeVerifier %s on chain %d: %w",
+					remoteChainSelector, cvAddr, chainSelector, err)
+			}
+			cfg := cur.Output.RemoteChainConfig
+			if cfg.Router == (common.Address{}) || cfg.Router == routerAddr {
+				continue
+			}
+			cfg.Router = routerAddr
+			cfg.RemoteChainSelector = remoteChainSelector
+			args = append(args, cfg)
+		}
+		if len(args) == 0 {
+			continue
+		}
+		write, err := cldf_ops.ExecuteOperation(b, committee_verifier.ApplyRemoteChainConfigUpdates, chain, contract.FunctionInput[[]committee_verifier.RemoteChainConfigArgs]{
+			ChainSelector: chainSelector,
+			Address:       cvAddr,
+			Args:          args,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("error applying remote chain config updates to CommitteeVerifier %s on chain %d: %w", cvAddr, chainSelector, err)
+		}
+		writes = append(writes, write.Output)
+	}
+	return writes, nil
 }
 
 // updateUSDCTokenPoolProxyMechanismsToCCTPV2WithCCV is a no-op for non-USDC

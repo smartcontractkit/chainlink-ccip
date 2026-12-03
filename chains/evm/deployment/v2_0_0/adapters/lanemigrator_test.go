@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/Masterminds/semver/v3"
+	"github.com/ethereum/go-ethereum/common"
 	chainsel "github.com/smartcontractkit/chain-selectors"
 	"github.com/smartcontractkit/chainlink-deployments-framework/datastore"
 	"github.com/smartcontractkit/chainlink-deployments-framework/engine/test/environment"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/gobindings/generated/v1_2_0/router"
 
+	routerops "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_2_0/operations/router"
+	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/committee_verifier"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/fee_quoter"
 
 	evm_datastore_utils "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/utils/datastore"
@@ -164,4 +167,88 @@ func TestLaneMigrator(t *testing.T) {
 			require.Equal(t, uint8(100), destConfig.DestGasPerPayloadByteBase)
 		})
 	}
+}
+
+// TestLaneMigrator_RepointsCommitteeVerifierFromTestRouter stages a lane behind the TestRouter and
+// migrates it to the production Router. The CommitteeVerifier must end up on the production Router
+// with its other remote chain fields unchanged, and a second run must succeed without changing it.
+func TestLaneMigrator_RepointsCommitteeVerifierFromTestRouter(t *testing.T) {
+	chainA := chainsel.ETHEREUM_MAINNET.Selector
+	chainB := chainsel.ETHEREUM_MAINNET_ARBITRUM_1.Selector
+	e, err := environment.New(t.Context(),
+		environment.WithEVMSimulated(t, []uint64{chainA, chainB}),
+	)
+	require.NoError(t, err)
+
+	mcmsRegistry := changesets.GetRegistry()
+	ds := datastore.NewMemoryDataStore()
+	e.OperationsBundle = testsetup.BundleWithFreshReporter(e.OperationsBundle)
+	deployed := deployLaneContractsToDatastore(t, e, chainA, ds, withTestRouter())
+	e.OperationsBundle = testsetup.BundleWithFreshReporter(e.OperationsBundle)
+	deployLaneContractsToDatastore(t, e, chainB, ds, withTestRouter())
+	e.DataStore = ds.Seal()
+
+	deployer := e.BlockChains.EVMChains()[chainA].DeployerKey.From.Hex()
+	e.OperationsBundle = testsetup.BundleWithFreshReporter(e.OperationsBundle)
+	_, err = v2changesets.ConfigureChainsForLanesFromTopology(
+		ccvadapters.GetCommitteeVerifierContractRegistry(),
+		ccvadapters.GetChainFamilyRegistry(),
+		mcmsRegistry,
+	).Apply(*e, v2changesets.ConfigureChainsForLanesFromTopologyConfig{
+		Topology: bidirectionalLaneTopology(deployer, chainA, chainB),
+		BuildLanesCrossFamilyConfig: v2changesets.BuildLanesCrossFamilyConfig{
+			Lanes: []v2changesets.CrossFamilyLanePair{{
+				ChainA:          chainA,
+				ChainB:          chainB,
+				ChainAOverrides: &v2changesets.ChainOverrides{RemoteChainCfg: v2changesets.PartialRemoteChainConfig{FeeQuoterDestChainConfig: ccvadapters.FeeQuoterDestChainConfigOverrides{USDPerUnitGas: big.NewInt(20_000)}}},
+				ChainBOverrides: &v2changesets.ChainOverrides{RemoteChainCfg: v2changesets.PartialRemoteChainConfig{FeeQuoterDestChainConfig: ccvadapters.FeeQuoterDestChainConfigOverrides{USDPerUnitGas: big.NewInt(20_000)}}},
+			}},
+			TestRouter: new(true),
+			MCMS:       mcms.Input{},
+		},
+	})
+	require.NoError(t, err, "Failed to stage the lane behind the TestRouter")
+
+	evmChainA := e.BlockChains.EVMChains()[chainA]
+	cvAddr := common.HexToAddress(deployed.committeeVerifier)
+	prodRouter := common.HexToAddress(deployed.router)
+	testRouter, err := datastore_utils.FindAndFormatRef(e.DataStore, datastore.AddressRef{
+		Type:    datastore.ContractType(routerops.TestRouterContractType),
+		Version: routerops.Version,
+	}, chainA, evm_datastore_utils.ToEVMAddress)
+	require.NoError(t, err)
+	readCV := func() committee_verifier.RemoteChainConfigArgs {
+		// Fresh reporter so the read is not served from an earlier cached report.
+		out, err := cldf_ops.ExecuteOperation(testsetup.BundleWithFreshReporter(e.OperationsBundle), committee_verifier.GetRemoteChainConfig, evmChainA, contract_utils.FunctionInput[uint64]{
+			ChainSelector: chainA,
+			Address:       cvAddr,
+			Args:          chainB,
+		})
+		require.NoError(t, err)
+		return out.Output.RemoteChainConfig
+	}
+	staged := readCV()
+	require.Equal(t, testRouter, staged.Router, "staging should leave the verifier on the TestRouter")
+
+	migrate := func() {
+		e.OperationsBundle = testsetup.BundleWithFreshReporter(e.OperationsBundle)
+		_, err := deploy.LaneMigrateToNewVersionChangeset(deploy.GetLaneMigratorRegistry(), mcmsRegistry).Apply(*e, deploy.LaneMigratorConfig{
+			Input: map[uint64]deploy.LaneMigratorConfigPerChain{
+				chainA: {
+					RemoteChains:  []uint64{chainB},
+					RouterVersion: semver.MustParse("1.2.0"),
+					RampVersion:   semver.MustParse("2.0.0"),
+				},
+			},
+		})
+		require.NoError(t, err)
+	}
+
+	migrate()
+	want := staged
+	want.Router = prodRouter
+	require.Equal(t, want, readCV(), "verifier should move to the production Router with other fields unchanged")
+
+	migrate()
+	require.Equal(t, want, readCV(), "re-running the migrator should leave the verifier unchanged")
 }

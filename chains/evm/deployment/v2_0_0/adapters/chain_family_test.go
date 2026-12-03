@@ -81,13 +81,29 @@ func requireExecutorProxyTargetInitialized(
 	require.NotEqual(t, common.Address{1}, targetReport.Output, "executor proxy target must be initialized to the implementation, not the deploy placeholder 0x01")
 }
 
+type laneDeployOptions struct {
+	testRouter bool
+}
+
+type laneDeployOption func(*laneDeployOptions)
+
+// withTestRouter also deploys a TestRouter so lanes can be staged behind it.
+func withTestRouter() laneDeployOption {
+	return func(o *laneDeployOptions) { o.testRouter = true }
+}
+
 func deployLaneContractsToDatastore(
 	t *testing.T,
 	e *deployment.Environment,
 	chainSelector uint64,
 	ds datastore.MutableDataStore,
+	opts ...laneDeployOption,
 ) laneDeployedContracts {
 	t.Helper()
+	var o laneDeployOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	evmChain := e.BlockChains.EVMChains()[chainSelector]
 
 	create2Ref, err := contract_utils.MaybeDeployContract(
@@ -109,6 +125,7 @@ func deployLaneContractsToDatastore(
 			CREATE2Factory:   common.HexToAddress(create2Ref.Address),
 			Params:           contractParamsForLaneTopologyTest(),
 			DeployerKeyOwned: true,
+			DeployTestRouter: o.testRouter,
 		},
 		MCMS: mcms.Input{},
 	})
