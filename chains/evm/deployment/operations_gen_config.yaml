@@ -538,7 +538,7 @@ contracts:
       - name: setDynamicConfig
         access: owner
       - name: withdrawFeeTokens
-        access: owner
+        access: public
       - name: getDestChainConfig
         access: public
       - name: getDynamicConfig
