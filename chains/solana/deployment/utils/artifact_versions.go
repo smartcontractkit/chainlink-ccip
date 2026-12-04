@@ -2,6 +2,7 @@ package utils
 
 // Mapping between Semver Tags and commit SHA from chainlink-ccip repository for Solana Contracts.
 // Source tags (GitHub releases):
+// - solana-v1.6.4-sbpfv3 (not a release: the programs are built locally from the commit below built for sBPFv3)
 // - solana-v1.6.4
 // - solana-v1.6.3
 // - solana-v1.6.2
@@ -15,6 +16,7 @@ package utils
 // Public version constants.
 const (
 	// Versions for Chainlink CCIP Solana contracts
+	VersionSolanaV1_6_4_sbpfV3    = "solana-v1.6.4-sbpfv3"
 	VersionSolanaV1_6_4           = "solana-v1.6.4"
 	VersionSolanaV1_6_3           = "solana-v1.6.3"
 	VersionSolanaV1_6_2           = "solana-v1.6.2"
@@ -28,6 +30,7 @@ const (
 
 // VersionToShortCommitSHA maps a version tag to its corresponding short commit SHA.
 var VersionToShortCommitSHA = map[string]string{
+	VersionSolanaV1_6_4_sbpfV3:    "3c7f31c2b3b1",
 	VersionSolanaV1_6_4:           "c73892d4d339",
 	VersionSolanaV1_6_3:           "1f9fb0b2d9e5",
 	VersionSolanaV1_6_2:           "9546a59bd0a3",
@@ -40,6 +43,7 @@ var VersionToShortCommitSHA = map[string]string{
 }
 
 var VersionToFullCommitSHA = map[string]string{
+	VersionSolanaV1_6_4_sbpfV3:    "3c7f31c2b3b118db893d1ebb3f5a0cc53b862e86",
 	VersionSolanaV1_6_4:           "c73892d4d33926195eee87b77013883e650a833c",
 	VersionSolanaV1_6_3:           "1f9fb0b2d9e57626d5bb2d5c64840415228be732",
 	VersionSolanaV1_6_2:           "9546a59bd0a3cee4ddc8ae4042da533e62225b78",
