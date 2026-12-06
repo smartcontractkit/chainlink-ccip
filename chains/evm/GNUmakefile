@@ -14,7 +14,7 @@ snapshot-diff: ## Make a snapshot for a specific product.
 
 .PHONY: foundry
 foundry: ## Install foundry.
-	foundryup --install v1.7.1
+	foundryup --install v1.10.1
 
 ccip-precommit: export FOUNDRY_PROFILE=ccip
 .PHONY: ccip-precommit
