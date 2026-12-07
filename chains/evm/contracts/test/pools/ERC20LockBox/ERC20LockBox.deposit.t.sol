@@ -11,7 +11,7 @@ contract ERC20LockBox_deposit is ERC20LockBoxSetup {
   function testFuzz_deposit_Success(
     uint256 amount
   ) public {
-    amount = bound(amount, 1, type(uint256).max / 2);
+    amount = bound(amount, 1, INITIAL_BALANCE);
 
     uint256 lockBoxBalanceBefore = s_token.balanceOf(address(s_erc20LockBox));
     uint256 callerBalanceBefore = s_token.balanceOf(s_allowedCaller);

@@ -9,7 +9,10 @@ import {AuthorizedCallers} from "@chainlink/contracts/src/v0.8/shared/access/Aut
 
 import {IERC20} from "@openzeppelin/contracts@5.3.0/token/ERC20/IERC20.sol";
 
+/// @notice Shared setup for lockbox tests. Variants (e.g. ERC20BurnBox) override `_deployLockBox`.
 contract ERC20LockBoxSetup is BaseTest {
+  uint256 internal constant INITIAL_BALANCE = type(uint128).max;
+
   IERC20 internal s_token;
   ERC20LockBox internal s_erc20LockBox;
   address internal s_allowedCaller = makeAddr("allowed_caller");
@@ -34,18 +37,27 @@ contract ERC20LockBoxSetup is BaseTest {
         )
       )
     );
-    deal(address(s_token), OWNER, type(uint256).max);
-    deal(address(s_token), s_allowedCaller, type(uint256).max);
 
-    // Deploy the ERC20 lock box (unsiloed selector = 0).
-    s_erc20LockBox = new ERC20LockBox(address(s_token));
+    // Mint real supply so burn-based lockboxes have a total supply to draw down.
+    CrossChainToken(address(s_token)).grantRole(CrossChainToken(address(s_token)).MINTER_ROLE(), OWNER);
+    CrossChainToken(address(s_token)).mint(OWNER, INITIAL_BALANCE);
+    CrossChainToken(address(s_token)).mint(s_allowedCaller, INITIAL_BALANCE);
 
-    // Configure the allowed caller.
+    // Deploy the lock box under test and configure the allowed caller.
+    s_erc20LockBox = _deployLockBox(address(s_token));
+
     address[] memory callers = new address[](1);
     callers[0] = s_allowedCaller;
     s_erc20LockBox.applyAuthorizedCallerUpdates(
       AuthorizedCallers.AuthorizedCallerArgs({addedCallers: callers, removedCallers: new address[](0)})
     );
+  }
+
+  /// @notice Deploys the lock box under test. Overridden by variants with a different mechanism.
+  function _deployLockBox(
+    address token
+  ) internal virtual returns (ERC20LockBox) {
+    return new ERC20LockBox(token);
   }
 
   function _depositTokens(
