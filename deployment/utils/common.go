@@ -35,7 +35,6 @@ const (
 	BurnToAddressMintTokenPool cldf.ContractType = "BurnToAddressMintTokenPool"
 	CCTPTokenPool              cldf.ContractType = "CCTPTokenPool"
 	FeeQuoter                  cldf.ContractType = "FeeQuoter"
-	Router                     cldf.ContractType = "Router"
 	RegistryModule             cldf.ContractType = "RegistryModuleOwnerCustom"
 	// RegistryModuleExternalAccessControl is the TAR registry module that registers admins via
 	// getCCIPAdmin, owner, DEFAULT_ADMIN_ROLE, or CCIP_TOKEN_REGISTRY_ADMIN_ROLE.

@@ -24,11 +24,11 @@ func (SolanaAddressNormalizer) NormalizeAddress(addr string) (string, error) {
 	}
 
 	if errors.Is(err, mcms_solana.ErrInvalidContractAddressFormat) {
-		pubKey, parseErr := solana.PublicKeyFromBase58(addr)
-		if parseErr != nil {
-			return "", fmt.Errorf("failed to parse address '%s' as base58 Solana public key: %w", addr, parseErr)
+		if pubKey, err := solana.PublicKeyFromBase58(addr); err != nil {
+			return "", fmt.Errorf("failed to parse address '%s' as base58 Solana public key: %w", addr, err)
+		} else {
+			return pubKey.String(), nil
 		}
-		return pubKey.String(), nil
 	}
 
 	return "", fmt.Errorf("failed to normalize address '%s': %w", addr, err)
