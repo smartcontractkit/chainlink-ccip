@@ -6,7 +6,6 @@ settings:
 
 overrides:
   glob@^13: 14.0.6
-  minimatch@^10: 11.0.9
   brace-expansion@^5: 5.0.13
   fast-uri@^3: 3.1.9
   js-yaml@^4: 4.3.2
@@ -71,7 +70,7 @@ packages:
     engines: {node: '>=22', pnpm: '>=10'}
 
   '@chainlink/solhint-plugin-chainlink-solidity@https://codeload.github.com/smartcontractkit/chainlink-solhint-rules/tar.gz/1b4c0c2663fcd983589d4f33a2e73908624ed43c':
-    resolution: {gitHosted: true, tarball: https://codeload.github.com/smartcontractkit/chainlink-solhint-rules/tar.gz/1b4c0c2663fcd983589d4f33a2e73908624ed43c}
+    resolution: {gitHosted: true, integrity: sha512-6aL1dTJjiqkSq9/qkt5xgrtpCevPyt8HgcFTLwBwSq9XIvrEc0lMhqD8uSc8BilCVLJD07Ru7UHXQPVGJS2RYw==, tarball: https://codeload.github.com/smartcontractkit/chainlink-solhint-rules/tar.gz/1b4c0c2663fcd983589d4f33a2e73908624ed43c}
     version: 1.2.0
 
   '@changesets/apply-release-plan@8.1.1':
@@ -148,7 +147,7 @@ packages:
     engines: {node: '>= 20.12.0'}
 
   '@eth-optimism/contracts-bedrock@0.17.2':
-    resolution: {integrity: sha512-YVwPHpBZgFwFX9qY8+iToVAAH7mSnVIVmih+YfHhqjAhlLvLZfYjvj+hRNgcB9eRyl1SOOB0jevp4JOOV1v2BA==}
+    resolution: {integrity: sha512-YVwPHpBZgFwFX9qY8+iToVAAH7mSnVIVmih+YfHhqjAhlLvLZfYjvj+hRNgcB9eRyl1SOOB0jevp4JOOV1v2BA==, tarball: https://registry.npmjs.org/@eth-optimism/contracts-bedrock/-/contracts-bedrock-0.17.2.tgz}
 
   '@humanwhocodes/momoa@2.0.4':
     resolution: {integrity: sha512-RE815I4arJFtt+FVeU1Tgp9/Xvecacji8w/V6XtXsWWH/wz/eNkNbhb+ny/+PlVZjV0rxQpRSQKNKE3lcktHEA==, tarball: https://registry.npmjs.org/@humanwhocodes/momoa/-/momoa-2.0.4.tgz}
@@ -173,7 +172,7 @@ packages:
     resolution: {integrity: sha512-xSmezSupL+y9VkHZJGDoCBpmnB2ogM13ccaYDWqJTfS3dbuHkgjuwDFUmaFauBCboQMGB/S5UqUl2y54X99BmA==, tarball: https://registry.npmjs.org/@openzeppelin/contracts/-/contracts-4.9.6.tgz}
 
   '@openzeppelin/contracts@5.3.0':
-    resolution: {integrity: sha512-zj/KGoW7zxWUE8qOI++rUM18v+VeLTTzKs/DJFkSzHpQFPD/jKKF0TrMxBfGLl3kpdELCNccvB3zmofSzm4nlA==}
+    resolution: {integrity: sha512-zj/KGoW7zxWUE8qOI++rUM18v+VeLTTzKs/DJFkSzHpQFPD/jKKF0TrMxBfGLl3kpdELCNccvB3zmofSzm4nlA==, tarball: https://registry.npmjs.org/@openzeppelin/contracts/-/contracts-5.3.0.tgz}
 
   '@pnpm/config.env-replace@1.1.0':
     resolution: {integrity: sha512-htyl8TWnKL7K/ESFa1oW2UB5lVDxuF5DpM7tBi6Hu2LNL3mWkIzNLG6N4zoCUP1lCKNxWy/3iu8mS8MvToGd6w==, tarball: https://registry.npmjs.org/@pnpm/config.env-replace/-/config.env-replace-1.1.0.tgz}
