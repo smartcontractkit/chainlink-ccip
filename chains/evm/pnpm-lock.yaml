@@ -11,7 +11,7 @@ overrides:
   js-yaml@^4: 4.3.2
   lodash@^4: 4.18.1
 
-pnpmfileChecksum: sha256-Oj3hwRd2AXzhOPrXLwTQOyzh+pgtPRv7qqNIX6MeS5I=
+pnpmfileChecksum: sha256-IY3eip18anphMdF74BMpRhWdXJrB1Yd6v0b0e5B8lPw=
 
 importers:
 
