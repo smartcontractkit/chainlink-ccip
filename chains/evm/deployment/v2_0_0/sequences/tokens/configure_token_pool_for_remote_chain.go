@@ -407,20 +407,27 @@ var ConfigureTokenPoolForRemoteChain = cldf_ops.NewSequence(
 		}
 		writes = append(writes, applyChainUpdatesReport.Output)
 
-		// Check and update TPRL buckets in rlInputs (default always; fast-finality only when paired FF floats exist on RemoteChainConfig).
-		rateLimitersReport, err := maybeUpdateRateLimiters(
-			b,
-			chain,
-			input.ChainSelector,
-			input.TokenPoolAddress,
-			input.RemoteChainSelector,
-			rlInputs,
-		)
-		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to maybe update rate limiters: %w", err)
-		}
-		if rateLimitersReport != nil {
-			writes = append(writes, *rateLimitersReport)
+		// applyChainUpdates above already wrote the default (fastFinality=false) bucket, so only
+		// fast-finality buckets still need a separate SetRateLimitConfig call. Resolving the default
+		// bucket here would compare against the pre-batch on-chain state and emit a redundant call.
+		ffRateLimits := slices.DeleteFunc(slices.Clone(rlInputs), func(rl tokens.TPRLRateLimitBucket) bool {
+			return !rl.FastFinality
+		})
+		if len(ffRateLimits) > 0 {
+			rateLimitersReport, err := maybeUpdateRateLimiters(
+				b,
+				chain,
+				input.ChainSelector,
+				input.TokenPoolAddress,
+				input.RemoteChainSelector,
+				ffRateLimits,
+			)
+			if err != nil {
+				return sequences.OnChainOutput{}, fmt.Errorf("failed to maybe update rate limiters: %w", err)
+			}
+			if rateLimitersReport != nil {
+				writes = append(writes, *rateLimitersReport)
+			}
 		}
 
 		// Apply token transfer fee config on the v2 pool after the remote chain exists.
