@@ -2,6 +2,7 @@ package deployment
 
 import (
 	"math/big"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,8 +20,9 @@ import (
 	offrampops "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/operations/offramp"
 	rmnremoteops "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/operations/rmn_remote"
 	routerops "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/operations/router"
-	_ "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/sequences"
+	solsequences "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/sequences"
 	mcmsapi "github.com/smartcontractkit/chainlink-ccip/deployment/deploy"
+	feesapi "github.com/smartcontractkit/chainlink-ccip/deployment/fees"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/testhelpers"
 	tokensapi "github.com/smartcontractkit/chainlink-ccip/deployment/tokens"
 	common_utils "github.com/smartcontractkit/chainlink-ccip/deployment/utils"
@@ -28,6 +30,21 @@ import (
 	datastore_utils "github.com/smartcontractkit/chainlink-ccip/deployment/utils/datastore"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/mcms"
 )
+
+var solanaResolverOnce sync.Once
+
+// registerLegacySolanaResolvers registers the legacy (v1.6) Solana family-keyed resolvers for the
+// integration-test binary. They are no longer registered by their package inits; the v2
+// implementations in chainlink-ccip-solana are canonical. Each registerer panics on a duplicate, so
+// this is idempotent per process. Tests that need a resolver without calling PreloadSolanaEnvironment
+// (e.g. TestTryNormalizeAddressRef) must call this directly.
+func registerLegacySolanaResolvers() {
+	solanaResolverOnce.Do(func() {
+		tokensapi.GetTokenAdapterRegistry().RegisterTokenRefResolver(chain_selectors.FamilySolana, &solsequences.SolanaAdapter{})
+		feesapi.GetRegistry().RegisterFeeResolver(chain_selectors.FamilySolana, &soladaptersV1_0_0.SolanaFeeResolver{})
+		mcmsapi.GetAddressNormalizerRegistry().RegisterAddressNormalizer(chain_selectors.FamilySolana, &soladaptersV1_0_0.SolanaAddressNormalizer{})
+	})
+}
 
 func TestDeployChainContracts_Apply(t *testing.T) {
 	t.Parallel()
@@ -258,6 +275,8 @@ func PreloadSolanaEnvironment(t *testing.T, chainSelector uint64) (string, *data
 	// choice to ensure that the v2 tooling is used for Solana deployments, and it should be the only
 	// implementation registered for the Solana chain family.
 	tokensapi.GetTokenAdapterRegistry().RegisterTokenAdminRegistryManager(chain_selectors.FamilySolana, &soladaptersV1_0_0.SolanaAdminRegistryManager{})
+
+	registerLegacySolanaResolvers()
 
 	programsPath := t.TempDir()
 	ds := datastore.NewMemoryDataStore()

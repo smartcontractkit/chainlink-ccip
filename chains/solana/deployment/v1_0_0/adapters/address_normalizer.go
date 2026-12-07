@@ -13,6 +13,8 @@ import (
 var _ deployapi.AddressNormalizer = (*SolanaAddressNormalizer)(nil)
 
 // SolanaAddressNormalizer provides canonical base58 for datastore-aligned SVM lookups.
+// Consumers that need it must register it explicitly with RegisterAddressNormalizer.
+// Do not register it alongside the v2 Solana normalizer.
 type SolanaAddressNormalizer struct{}
 
 func (SolanaAddressNormalizer) NormalizeAddress(addr string) (string, error) {
@@ -22,11 +24,11 @@ func (SolanaAddressNormalizer) NormalizeAddress(addr string) (string, error) {
 	}
 
 	if errors.Is(err, mcms_solana.ErrInvalidContractAddressFormat) {
-		if pubKey, err := solana.PublicKeyFromBase58(addr); err != nil {
-			return "", fmt.Errorf("failed to parse address '%s' as base58 Solana public key: %w", addr, err)
-		} else {
-			return pubKey.String(), nil
+		pubKey, parseErr := solana.PublicKeyFromBase58(addr)
+		if parseErr != nil {
+			return "", fmt.Errorf("failed to parse address '%s' as base58 Solana public key: %w", addr, parseErr)
 		}
+		return pubKey.String(), nil
 	}
 
 	return "", fmt.Errorf("failed to normalize address '%s': %w", addr, err)

@@ -32,9 +32,10 @@ func init() {
 	deployapi.GetTransferOwnershipRegistry().RegisterAdapter(chain_selectors.FamilySolana, v, &SolanaAdapter{})
 	mcmsreaderapi.GetRegistry().RegisterMCMSReader(chain_selectors.FamilySolana, &SolanaAdapter{})
 	tokensapi.GetTokenAdapterRegistry().RegisterTokenAdapter(chain_selectors.FamilySolana, v, &SolanaAdapter{})
-	tokensapi.GetTokenAdapterRegistry().RegisterTokenRefResolver(chain_selectors.FamilySolana, &SolanaAdapter{})
 }
 
+// Consumers that need the legacy Solana ref resolver must register it explicitly with
+// RegisterTokenRefResolver. Do not register it alongside the v2 Solana resolver.
 var _ tokensapi.TokenRefResolver = (*SolanaAdapter)(nil)
 
 type SolanaAdapter struct {

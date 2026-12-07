@@ -159,14 +159,24 @@ func GetAddressNormalizerRegistry() *AddressNormalizerRegistry {
 	return addressNormalizerSingleton
 }
 
-// RegisterAddressNormalizer registers normalizer for chainFamily if not already set.
+// RegisterAddressNormalizer registers normalizer for chainFamily. It panics if the chain family
+// already has one, so two adapters cannot silently fight over a family.
 func (r *AddressNormalizerRegistry) RegisterAddressNormalizer(chainFamily string, n AddressNormalizer) {
 	id := newAddressNormalizerID(chainFamily)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, exists := r.m[id]; !exists {
-		r.m[id] = n
+	if existing, exists := r.m[id]; exists {
+		panic(fmt.Errorf("address normalizer for chain family %q already registered: existing %T, attempted %T", chainFamily, existing, n))
 	}
+	r.m[id] = n
+}
+
+// ResetAddressNormalizersForTest clears the registered address normalizers. It is meant for tests
+// that must inject a mock for a family a production adapter (or another test) already registered.
+func (r *AddressNormalizerRegistry) ResetAddressNormalizersForTest() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.m = make(map[addressNormalizerID]AddressNormalizer)
 }
 
 // GetAddressNormalizer returns the AddressNormalizer registered for chainFamily.

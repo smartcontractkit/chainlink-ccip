@@ -808,6 +808,7 @@ func TestConfigureTokensForTransfers_Apply(t *testing.T) {
 	tokenAdapterRegistry := tokens.GetTokenAdapterRegistry()
 	mockAdapter := &transfersTest_MockTokenAdapter{}
 	tokenAdapterRegistry.RegisterTokenAdapter("evm", semver.MustParse("1.0.0"), mockAdapter)
+	tokenAdapterRegistry.ResetTokenRefResolversForTest()
 	tokenAdapterRegistry.RegisterTokenRefResolver("evm", mockAdapter)
 
 	for _, tt := range tests {
@@ -1197,8 +1198,10 @@ func TestAutoMigrate_NonMigratableSourceSkips(t *testing.T) {
 	// error fields without clearing them, and RegisterTokenAdapter is a no-op once registered).
 	mockAdapter := &transfersTest_MockTokenAdapter{}
 	tokenRegistry.RegisterTokenAdapter("evm", semver.MustParse("1.5.0"), mockAdapter)
+	tokenRegistry.ResetTokenRefResolversForTest()
 	tokenRegistry.RegisterTokenRefResolver("evm", mockAdapter)
 	tokenRegistry.RegisterTokenAdminRegistryReader("evm", &transfersTest_MockTokenAdminRegistryReader{activePool: []byte(activePoolAddr)})
+	deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
 	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(chain_selectors.FamilyEVM, transfersTest_IdentityNormalizer{})
 	changesets.GetRegistry().RegisterMCMSReader("evm", &MockReader{})
 
@@ -1280,8 +1283,10 @@ func TestAutoMigrate_V2TargetRequired(t *testing.T) {
 	// self-contained (registers the resolver + evm identity normalizer + MCMS reader) so it passes standalone.
 	mockAdapter := &transfersTest_MigratingMockTokenAdapter{transfersTest_MockTokenAdapter: &transfersTest_MockTokenAdapter{}}
 	tokenRegistry.RegisterTokenAdapter("evm", semver.MustParse("1.5.1"), mockAdapter)
+	tokenRegistry.ResetTokenRefResolversForTest()
 	tokenRegistry.RegisterTokenRefResolver("evm", mockAdapter)
 	tokenRegistry.RegisterTokenAdminRegistryReader("evm", &transfersTest_MockTokenAdminRegistryReader{activePool: []byte(activePoolAddr)})
+	deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
 	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(chain_selectors.FamilyEVM, transfersTest_IdentityNormalizer{})
 	changesets.GetRegistry().RegisterMCMSReader("evm", &MockReader{})
 

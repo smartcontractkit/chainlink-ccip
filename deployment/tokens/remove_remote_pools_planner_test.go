@@ -218,6 +218,7 @@ func runReverseTest(t *testing.T, peerPools []reverseTestPool, pairedPool, activ
 
 	family, err := chainsel.GetSelectorFamily(reverseTestRemoteSel)
 	require.NoError(t, err)
+	deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
 	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(family, reverseTestIdentityNormalizer{})
 	if setup == nil {
 		setup = &reverseTestSetup{}
@@ -408,6 +409,7 @@ func TestRemoveRemotePoolsReverse_ReaderOnlyPeerTAR(t *testing.T) {
 func TestRemoveRemotePoolsPlanUnregister_ReaderOnlyTAR(t *testing.T) {
 	family, err := chainsel.GetSelectorFamily(reverseTestLocalSel)
 	require.NoError(t, err)
+	deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
 	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(family, reverseTestIdentityNormalizer{})
 
 	planUnregister := func(t *testing.T, tar TokenAdminRegistryReader) (*removeRemotePoolsPlanner, error) {
@@ -464,6 +466,7 @@ func TestRemoveRemotePoolsReverse_PeerListsPoolTwice(t *testing.T) {
 func TestRemoveRemotePoolsPlanner_GroupsRemovalsPerPool(t *testing.T) {
 	family, err := chainsel.GetSelectorFamily(reverseTestRemoteSel)
 	require.NoError(t, err)
+	deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
 	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(family, reverseTestIdentityNormalizer{})
 
 	lggr := logger.Test(t)
@@ -537,8 +540,11 @@ func runPlanPoolTest(t *testing.T, cfg planPoolTestConfig) ([]RemoveRemotePoolsS
 	require.NoError(t, err)
 	remoteFamily, err := chainsel.GetSelectorFamily(reverseTestRemoteSel)
 	require.NoError(t, err)
+	deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
 	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(localFamily, reverseTestIdentityNormalizer{})
-	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(remoteFamily, reverseTestIdentityNormalizer{})
+	if remoteFamily != localFamily {
+		deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(remoteFamily, reverseTestIdentityNormalizer{})
+	}
 
 	ds := datastore.NewMemoryDataStore()
 	require.NoError(t, ds.Addresses().Add(datastore.AddressRef{

@@ -782,12 +782,22 @@ func newTokenAdapterRegistry() *TokenAdapterRegistry {
 }
 
 // Given a chain family, RegisterTokenRefResolver registers a TokenRefResolver that can resolve token and pool references for that chain family.
+// It panics if the chain family already has one, so two adapters cannot silently fight over a family.
 func (r *TokenAdapterRegistry) RegisterTokenRefResolver(chainFamily string, resolver TokenRefResolver) {
 	r.tokenRefResolverMu.Lock()
 	defer r.tokenRefResolverMu.Unlock()
-	if _, exists := r.tokenRefResolverReg[chainFamily]; !exists {
-		r.tokenRefResolverReg[chainFamily] = resolver
+	if existing, exists := r.tokenRefResolverReg[chainFamily]; exists {
+		panic(fmt.Errorf("token ref resolver for chain family %q already registered: existing %T, attempted %T", chainFamily, existing, resolver))
 	}
+	r.tokenRefResolverReg[chainFamily] = resolver
+}
+
+// ResetTokenRefResolversForTest clears the registered token ref resolvers. It is meant for tests
+// that must inject a mock for a family a production adapter (or another test) already registered.
+func (r *TokenAdapterRegistry) ResetTokenRefResolversForTest() {
+	r.tokenRefResolverMu.Lock()
+	defer r.tokenRefResolverMu.Unlock()
+	r.tokenRefResolverReg = make(map[string]TokenRefResolver)
 }
 
 // GetTokenRefResolver retrieves a registered TokenRefResolver for the given chain family.
