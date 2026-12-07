@@ -50,7 +50,7 @@ contract ERC20LockBox is ITypeAndVersion, ILockBox, AuthorizedCallers {
     address token,
     uint64, // remoteChainSelector
     uint256 amount
-  ) external {
+  ) external virtual {
     _validateDepositWithdraw(token, amount);
 
     IERC20(token).safeTransferFrom(msg.sender, address(this), amount);
@@ -64,7 +64,7 @@ contract ERC20LockBox is ITypeAndVersion, ILockBox, AuthorizedCallers {
     uint64, // remoteChainSelector
     uint256 amount,
     address recipient
-  ) external {
+  ) external virtual {
     _validateDepositWithdraw(token, amount);
 
     if (recipient == address(0)) {
@@ -92,7 +92,7 @@ contract ERC20LockBox is ITypeAndVersion, ILockBox, AuthorizedCallers {
   function _validateDepositWithdraw(
     address token,
     uint256 amount
-  ) internal view {
+  ) internal view virtual {
     if (amount == 0) {
       revert TokenAmountCannotBeZero();
     }
