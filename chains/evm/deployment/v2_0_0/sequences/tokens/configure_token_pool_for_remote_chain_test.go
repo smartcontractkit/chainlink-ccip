@@ -878,3 +878,120 @@ func scaleByDecimalDiff(amount *big.Int, fromDecimals uint8, toDecimals uint8) *
 func pow10(decimals uint8) *big.Int {
 	return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(decimals)), nil)
 }
+
+// setRateLimitArgsFromReports collects every setRateLimitConfig invocation executed by a sequence run.
+func setRateLimitArgsFromReports(reports []operations.Report[any, any]) []token_pool.RateLimitConfigArgs {
+	var out []token_pool.RateLimitConfigArgs
+	for _, r := range reports {
+		if in, ok := r.Input.(contract_utils.FunctionInput[[]token_pool.RateLimitConfigArgs]); ok {
+			out = append(out, in.Args...)
+		}
+	}
+	return out
+}
+
+// applyChainUpdatesArgsFromReports collects every applyChainUpdates invocation executed by a sequence run.
+func applyChainUpdatesArgsFromReports(reports []operations.Report[any, any]) []token_pool.ApplyChainUpdatesArgs {
+	var out []token_pool.ApplyChainUpdatesArgs
+	for _, r := range reports {
+		if in, ok := r.Input.(contract_utils.FunctionInput[token_pool.ApplyChainUpdatesArgs]); ok {
+			out = append(out, in.Args)
+		}
+	}
+	return out
+}
+
+// TestConfigureTokenPoolForRemoteChain_DefaultRateLimitDedup verifies that adding a remote chain
+// writes the default (fastFinality=false) rate-limit bucket through applyChainUpdates only, while a
+// fast-finality bucket still requires a separate setRateLimitConfig call.
+func TestConfigureTokenPoolForRemoteChain_DefaultRateLimitDedup(t *testing.T) {
+	chainSel := uint64(5009297550715157269)
+	remoteChainSel := uint64(4949039107694359620)
+
+	deployPool := func(t *testing.T) (*deployment.Environment, common.Address) {
+		t.Helper()
+		e, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{chainSel}))
+		require.NoError(t, err, "Failed to create environment")
+
+		create2FactoryRef, err := contract_utils.MaybeDeployContract(e.OperationsBundle, create2_factory.Deploy, e.BlockChains.EVMChains()[chainSel], contract_utils.DeployInput[create2_factory.ConstructorArgs]{
+			TypeAndVersion: deployment.NewTypeAndVersion(create2_factory.ContractType, *semver.MustParse("2.0.0")),
+			ChainSelector:  chainSel,
+			Args: create2_factory.ConstructorArgs{
+				AllowList: []common.Address{e.BlockChains.EVMChains()[chainSel].DeployerKey.From},
+			},
+		}, nil)
+		require.NoError(t, err, "Failed to deploy CREATE2Factory")
+
+		chainReport, err := operations.ExecuteSequence(
+			e.OperationsBundle,
+			sequences.DeployChainContracts,
+			e.BlockChains.EVMChains()[chainSel],
+			sequences.DeployChainContractsInput{
+				ChainSelector:     chainSel,
+				CREATE2Factory:    common.HexToAddress(create2FactoryRef.Address),
+				ContractParams:    testsetup.CreateBasicContractParams(),
+				DeployerKeyOwned:  true,
+				ExistingAddresses: testsetup.UltraFastCurseMCMSRefs(chainSel),
+			},
+		)
+		require.NoError(t, err, "ExecuteSequence should not error")
+
+		result := deployTokenAndPoolViaExpansion(t, e, chainSel, chainReport.Output.Addresses)
+		return e, result.TokenPoolAddress
+	}
+
+	baseInput := func(pool common.Address) tokens.ConfigureTokenPoolForRemoteChainInput {
+		return tokens.ConfigureTokenPoolForRemoteChainInput{
+			ChainSelector:               chainSel,
+			TokenPoolAddress:            pool,
+			RemoteChainSelector:         remoteChainSel,
+			RemoteChainAlreadySupported: false,
+			RemoteChainConfig: tokens_core.RemoteChainConfig[[]byte, string]{
+				RemoteToken:               common.LeftPadBytes(common.FromHex("0x123"), 32),
+				RemotePool:                common.LeftPadBytes(common.FromHex("0x456"), 32),
+				InboundRateLimiterConfig:  testsetup.CreateRateLimiterConfigFloatInput(200, 2000),
+				OutboundRateLimiterConfig: testsetup.CreateRateLimiterConfigFloatInput(100, 1000),
+			},
+		}
+	}
+
+	t.Run("default bucket is not re-applied", func(t *testing.T) {
+		e, pool := deployPool(t)
+		report, err := operations.ExecuteSequence(
+			e.OperationsBundle, tokens.ConfigureTokenPoolForRemoteChain,
+			e.BlockChains.EVMChains()[chainSel], baseInput(pool),
+		)
+		require.NoError(t, err, "ExecuteSequence should not error")
+
+		adds := applyChainUpdatesArgsFromReports(report.ExecutionReports)
+		require.Len(t, adds, 1, "expected one applyChainUpdates call")
+		require.Len(t, adds[0].ChainsToAdd, 1)
+		require.True(t, adds[0].ChainsToAdd[0].OutboundRateLimiterConfig.IsEnabled, "applyChainUpdates must still carry the default bucket")
+
+		require.Empty(t, setRateLimitArgsFromReports(report.ExecutionReports),
+			"applyChainUpdates already writes the default bucket; no setRateLimitConfig expected")
+	})
+
+	t.Run("fast-finality bucket still emitted", func(t *testing.T) {
+		e, pool := deployPool(t)
+		input := baseInput(pool)
+		input.RemoteChainConfig.RemoteDecimals = 18
+		input.RemoteChainConfig.OutboundRateLimits = []tokens_core.RateLimitConfig{
+			{RateLimit: tokens_core.RateLimiterConfigFloatInput{IsEnabled: true, Capacity: 1000, Rate: 100}, FastFinality: true},
+		}
+		input.RemoteChainConfig.InboundRateLimits = []tokens_core.RateLimitConfig{
+			{RateLimit: tokens_core.RateLimiterConfigFloatInput{IsEnabled: true, Capacity: 2000, Rate: 200}, FastFinality: true},
+		}
+
+		report, err := operations.ExecuteSequence(
+			e.OperationsBundle, tokens.ConfigureTokenPoolForRemoteChain,
+			e.BlockChains.EVMChains()[chainSel], input,
+		)
+		require.NoError(t, err, "ExecuteSequence should not error")
+
+		require.Len(t, applyChainUpdatesArgsFromReports(report.ExecutionReports), 1)
+		rlArgs := setRateLimitArgsFromReports(report.ExecutionReports)
+		require.Len(t, rlArgs, 1, "fast-finality needs a separate setRateLimitConfig call")
+		require.True(t, rlArgs[0].FastFinality, "only the fast-finality bucket should be re-applied")
+	})
+}
