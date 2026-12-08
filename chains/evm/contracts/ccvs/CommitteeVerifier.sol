@@ -2,15 +2,25 @@
 pragma solidity ^0.8.24;
 
 import {ICrossChainVerifierV1} from "../interfaces/ICrossChainVerifierV1.sol";
+import {IVerifierModule} from "../interfaces/IVerifierModule.sol";
 
 import {FeeTokenHandler} from "../libraries/FeeTokenHandler.sol";
 import {MessageV1Codec} from "../libraries/MessageV1Codec.sol";
 import {BaseVerifier} from "./components/BaseVerifier.sol";
-import {SignatureQuorumValidator} from "./components/SignatureQuorumValidator.sol";
 
 import {Ownable2StepMsgSender} from "@chainlink/contracts/src/v0.8/shared/access/Ownable2StepMsgSender.sol";
 
-/// @notice The CommitteeVerifier is a contract that handles lane-specific fee logic and message verification.
+import {EnumerableSet} from "@openzeppelin/contracts@5.3.0/utils/structs/EnumerableSet.sol";
+
+/// @notice The CommitteeVerifier is a proof-agnostic verifier that routes message verification to a registered proof
+/// module based on the proof-type signal carried in the verifierResults.
+/// @dev The proof-agnostic responsibilities (RMN checks, lane/allowlist gating, fee and storage configuration) live
+/// here and in `BaseVerifier`. Each concrete proof structure (e.g. an ECDSA signature quorum, a ZK proof, a
+/// light-client update) is implemented by a separate `IVerifierModule` contract that the owner can register or remove
+/// over time. This contract intentionally knows nothing about any specific proof structure.
+/// @dev Routing: the first 4 bytes of `verifierResults` are interpreted as the proof-type signal and used to look up
+/// the module. For backwards compatibility, when the proof type is not recognised the verifier falls back to the
+/// module registered under its own version tag (the legacy ECDSA signature-quorum structure).
 /// @dev The committeeVerifier does NOT have built in domain separation. This means that if you want to run multiple
 /// instances, you should ensure that each has a distinct set of signers. Additional defence in depth can be achieved by
 /// ensuring that each instance uses a non-overlapping version tag, as the version tag is included in the signed data
@@ -21,16 +31,21 @@ import {Ownable2StepMsgSender} from "@chainlink/contracts/src/v0.8/shared/access
 /// using non-overlapping signer sets regardless of version tag usage, as this would provide the strongest protection
 /// against potential signature replay attacks across different instances of the committeeVerifier.
 /// @dev Source and destination responsibilities are combined to enable a single proxy address for a CCV on each chain.
-contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, SignatureQuorumValidator, BaseVerifier {
+contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, BaseVerifier {
+  using EnumerableSet for EnumerableSet.Bytes32Set;
+
   error InvalidVerifierResults();
-  error InvalidCCVVersion(bytes4 verifierVersion);
   error OnlyCallableByOwnerOrAllowlistAdmin();
   error MustBeProposedStorageLocationsAdmin();
   error OnlyCallableByStorageLocationsAdmin();
+  error UnsupportedProofType(bytes4 proofType);
+  error InvalidProofType(bytes4 proofType);
 
   event ConfigSet(DynamicConfig dynamicConfig);
   event StorageLocationsAdminTransferRequested(address indexed from, address indexed to);
   event StorageLocationsAdminTransferred(address indexed from, address indexed to);
+  event VerifierModuleSet(bytes4 indexed proofType, address module);
+  event VerifierModuleRemoved(bytes4 indexed proofType);
 
   /// @dev Defines upgradeable configuration parameters.
   struct DynamicConfig {
@@ -38,13 +53,17 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Sign
     address allowlistAdmin; // Entity capable adding or removing allowed senders.
   }
 
+  /// @dev A proof module registration or removal.
+  struct VerifierModuleArgs {
+    bytes4 proofType; // ─╮ The 4-byte proof-type signal this module handles.
+    IVerifierModule module; // ╯ The module contract. Zero address removes the registration.
+  }
+
   // STATIC CONFIG
   string public constant override typeAndVersion = "CommitteeVerifier 2.0.0";
 
-  /// @dev The number of bytes allocated to encoding the verifier version.
-  uint256 internal constant VERIFIER_VERSION_BYTES = 4;
-  /// @dev The number of bytes allocated to encoding the signature length within the verifierResults.
-  uint256 internal constant SIGNATURE_LENGTH_BYTES = 2;
+  /// @dev The number of bytes allocated to encoding the proof-type signal at the start of verifierResults.
+  uint256 internal constant PROOF_TYPE_BYTES = 4;
 
   // DYNAMIC CONFIG
   DynamicConfig private s_dynamicConfig;
@@ -53,6 +72,11 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Sign
   address private s_storageLocationsAdmin;
   /// @dev Pending storage locations admin.
   address private s_pendingStorageLocationsAdmin;
+
+  /// @dev Registered proof modules, keyed by the 4-byte proof-type signal.
+  mapping(bytes4 proofType => IVerifierModule module) private s_verifierModules;
+  /// @dev The set of currently registered proof types.
+  EnumerableSet.Bytes32Set private s_supportedProofTypes;
 
   constructor(
     DynamicConfig memory dynamicConfig,
@@ -88,34 +112,86 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Sign
     bytes calldata verifierResults
   ) external view virtual {
     _assertNotCursedByRMN(message.sourceChainSelector);
-    if (verifierResults.length < VERIFIER_VERSION_BYTES + SIGNATURE_LENGTH_BYTES) {
+
+    _resolveVerifierModule(verifierResults).verifyMessage(message.sourceChainSelector, messageHash, verifierResults);
+  }
+
+  /// @notice Resolves the proof module responsible for the given verifierResults.
+  /// @param verifierResults The verifierResults whose leading bytes carry the proof-type signal.
+  /// @return module The resolved proof module.
+  /// @dev Falls back to the module registered under this verifier's version tag when the proof type is not
+  /// recognised, preserving backwards compatibility with the legacy ECDSA signature-quorum structure.
+  function _resolveVerifierModule(
+    bytes calldata verifierResults
+  ) internal view returns (IVerifierModule module) {
+    if (verifierResults.length < PROOF_TYPE_BYTES) {
       revert InvalidVerifierResults();
     }
 
-    // Any verifierResults submitted to this verifier should have the expected version.
-    bytes4 verifierVersion = bytes4(verifierResults[:VERIFIER_VERSION_BYTES]);
-    if (verifierVersion != versionTag()) {
-      revert InvalidCCVVersion(verifierVersion);
+    bytes4 proofType = bytes4(verifierResults[:PROOF_TYPE_BYTES]);
+    module = s_verifierModules[proofType];
+    if (address(module) == address(0)) {
+      // Backwards compatibility: the legacy verifierResults carry no explicit proof-type signal, so assume the
+      // default module registered under this verifier's version tag.
+      module = s_verifierModules[versionTag()];
+    }
+    if (address(module) == address(0)) {
+      revert UnsupportedProofType(proofType);
+    }
+    return module;
+  }
+
+  // ================================================================
+  // │                       Proof modules                          │
+  // ================================================================
+
+  /// @notice Adds or removes proof modules.
+  /// @param verifierModuleArgs Array of module registrations. A zero module address removes the proof type.
+  /// @dev Proof modules define how a specific proof structure is encoded and validated. The proof-type signal is the
+  /// leading 4 bytes of the verifierResults that are routed to the module.
+  function applyVerifierModuleUpdates(
+    VerifierModuleArgs[] calldata verifierModuleArgs
+  ) external onlyOwner {
+    for (uint256 i; i < verifierModuleArgs.length; ++i) {
+      VerifierModuleArgs calldata arg = verifierModuleArgs[i];
+
+      if (arg.proofType == bytes4(0)) {
+        revert InvalidProofType(arg.proofType);
+      }
+
+      if (address(arg.module) == address(0)) {
+        if (s_supportedProofTypes.remove(bytes32(arg.proofType))) {
+          delete s_verifierModules[arg.proofType];
+          emit VerifierModuleRemoved(arg.proofType);
+        }
+      } else {
+        s_verifierModules[arg.proofType] = arg.module;
+        s_supportedProofTypes.add(bytes32(arg.proofType));
+        emit VerifierModuleSet(arg.proofType, address(arg.module));
+      }
+    }
+  }
+
+  /// @notice Returns the module registered for a proof type.
+  /// @param proofType The proof-type signal.
+  /// @return module The registered module address, or zero if none.
+  function getVerifierModule(
+    bytes4 proofType
+  ) external view returns (address module) {
+    return address(s_verifierModules[proofType]);
+  }
+
+  /// @notice Returns all registered proof modules.
+  function getAllVerifierModules() external view returns (VerifierModuleArgs[] memory modules) {
+    uint256 length = s_supportedProofTypes.length();
+    modules = new VerifierModuleArgs[](length);
+
+    for (uint256 i; i < length; ++i) {
+      bytes4 proofType = bytes4(s_supportedProofTypes.at(i));
+      modules[i] = VerifierModuleArgs({proofType: proofType, module: s_verifierModules[proofType]});
     }
 
-    uint256 signatureLength =
-      uint16(bytes2(verifierResults[VERIFIER_VERSION_BYTES:VERIFIER_VERSION_BYTES + SIGNATURE_LENGTH_BYTES]));
-    if (verifierResults.length < VERIFIER_VERSION_BYTES + SIGNATURE_LENGTH_BYTES + signatureLength) {
-      revert InvalidVerifierResults();
-    }
-
-    // Even though the current version of this contract only expects verifier version and signatures to be included in the verifierResults,
-    // bounding it to the given length allows potential forward compatibility with future formats that supply more data.
-    _validateSignatures(
-      message.sourceChainSelector,
-      // Verifiers sign a concatenation of the verifier version and the message hash.
-      // The version is included so that a resolver can return the correct verifier implementation on destination.
-      // The version must be signed, otherwise any version could be inserted post-signatures.
-      keccak256(bytes.concat(verifierVersion, messageHash)),
-      verifierResults[VERIFIER_VERSION_BYTES
-          + SIGNATURE_LENGTH_BYTES:VERIFIER_VERSION_BYTES + SIGNATURE_LENGTH_BYTES + signatureLength
-      ]
-    );
+    return modules;
   }
 
   // ================================================================

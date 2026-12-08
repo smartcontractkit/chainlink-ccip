@@ -21,6 +21,9 @@ contract SignatureValidatorSetup is BaseTest {
   bytes32 internal constant DEFAULT_CONFIG_DIGEST = keccak256(abi.encode("defaultConfigDigest"));
 
   bytes internal constant REPORT = abi.encode("testReport");
+
+  bytes4 internal constant VERSION_TAG = bytes4(keccak256("SignatureQuorumValidator 1.0.0"));
+
   SignatureQuorumValidatorHelper internal s_sigQuorumVerifier;
 
   function setUp() public virtual override {
@@ -45,7 +48,7 @@ contract SignatureValidatorSetup is BaseTest {
     // Sort signers and keys by address to ensure proper ordering.
     _sortSignersByAddress();
 
-    s_sigQuorumVerifier = new SignatureQuorumValidatorHelper();
+    s_sigQuorumVerifier = new SignatureQuorumValidatorHelper(VERSION_TAG);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
   }
 

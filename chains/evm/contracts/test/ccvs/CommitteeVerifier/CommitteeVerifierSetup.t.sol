@@ -4,6 +4,7 @@ pragma solidity ^0.8.24;
 import {CommitteeVerifier} from "../../../ccvs/CommitteeVerifier.sol";
 import {BaseVerifier} from "../../../ccvs/components/BaseVerifier.sol";
 import {SignatureQuorumValidator} from "../../../ccvs/components/SignatureQuorumValidator.sol";
+import {IVerifierModule} from "../../../interfaces/IVerifierModule.sol";
 import {FinalityCodec} from "../../../libraries/FinalityCodec.sol";
 import {MessageV1Codec} from "../../../libraries/MessageV1Codec.sol";
 
@@ -11,6 +12,7 @@ import {BaseVerifierSetup} from "../components/BaseVerifier/BaseVerifierSetup.t.
 
 contract CommitteeVerifierSetup is BaseVerifierSetup {
   CommitteeVerifier internal s_committeeVerifier;
+  SignatureQuorumValidator internal s_signatureQuorumModule;
   bytes4 internal s_versionTag;
 
   bytes4 internal constant VERSION_TAG_V2_0_0 = bytes4(keccak256("CommitteeVerifier 2.0.0"));
@@ -27,13 +29,22 @@ contract CommitteeVerifierSetup is BaseVerifierSetup {
     );
     s_versionTag = s_committeeVerifier.versionTag();
 
+    // Deploy the ECDSA signature-quorum proof module and register it under the verifier's version tag.
+    s_signatureQuorumModule = new SignatureQuorumValidator(VERSION_TAG_V2_0_0);
+
+    CommitteeVerifier.VerifierModuleArgs[] memory moduleArgs = new CommitteeVerifier.VerifierModuleArgs[](1);
+    moduleArgs[0] = CommitteeVerifier.VerifierModuleArgs({
+      proofType: VERSION_TAG_V2_0_0, module: IVerifierModule(address(s_signatureQuorumModule))
+    });
+    s_committeeVerifier.applyVerifierModuleUpdates(moduleArgs);
+
     SignatureQuorumValidator.SignatureConfig[] memory updates = new SignatureQuorumValidator.SignatureConfig[](1);
     updates[0].sourceChainSelector = SOURCE_CHAIN_SELECTOR;
     updates[0].signers = new address[](1);
     updates[0].signers[0] = vm.addr(PRIVATE_KEY_0);
     updates[0].threshold = 1;
 
-    s_committeeVerifier.applySignatureConfigs(new uint64[](0), updates);
+    s_signatureQuorumModule.applySignatureConfigs(new uint64[](0), updates);
 
     BaseVerifier.RemoteChainConfigArgs[] memory remoteChainConfigs = new BaseVerifier.RemoteChainConfigArgs[](1);
     remoteChainConfigs[0] = BaseVerifier.RemoteChainConfigArgs({

@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {CommitteeVerifier} from "../../../ccvs/CommitteeVerifier.sol";
 import {BaseVerifier} from "../../../ccvs/components/BaseVerifier.sol";
+import {SignatureQuorumValidator} from "../../../ccvs/components/SignatureQuorumValidator.sol";
 import {MessageV1Codec} from "../../../libraries/MessageV1Codec.sol";
 import {CommitteeVerifierSetup} from "./CommitteeVerifierSetup.t.sol";
 
@@ -65,7 +66,7 @@ contract CommitteeVerifier_verifyMessage is CommitteeVerifierSetup {
     bytes memory verifierResults = hex"010203040506";
 
     // Should revert with InvalidCCVVersion when the version is incorrect.
-    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.InvalidCCVVersion.selector, bytes4(0x01020304)));
+    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.InvalidCCVVersion.selector, bytes4(0x01020304)));
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
   }
 

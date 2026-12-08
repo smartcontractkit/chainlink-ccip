@@ -56,7 +56,7 @@ contract SignatureQuorumValidator_validateSignatures is SignatureValidatorSetup 
 
   function test_validateSignatures_RevertWhen_NoSignersConfiguredOnSource() public {
     // Deploy new verifier with no signers.
-    SignatureQuorumValidatorHelper newVerifier = new SignatureQuorumValidatorHelper();
+    SignatureQuorumValidatorHelper newVerifier = new SignatureQuorumValidatorHelper(VERSION_TAG);
 
     vm.expectRevert(
       abi.encodeWithSelector(SignatureQuorumValidator.SourceNotConfigured.selector, SOURCE_CHAIN_SELECTOR)

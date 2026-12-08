@@ -51,7 +51,7 @@ contract SignatureQuorumValidator_getSignatureConfig is SignatureValidatorSetup 
 
   function test_getSignatureConfig_EmptyConfiguration() public {
     // Deploy new verifier with no initial setup.
-    SignatureQuorumValidatorHelper newVerifier = new SignatureQuorumValidatorHelper();
+    SignatureQuorumValidatorHelper newVerifier = new SignatureQuorumValidatorHelper(VERSION_TAG);
 
     (address[] memory signers, uint8 threshold) = newVerifier.getSignatureConfig(SOURCE_CHAIN_SELECTOR);
 

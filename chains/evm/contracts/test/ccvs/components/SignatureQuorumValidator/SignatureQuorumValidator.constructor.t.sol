@@ -7,7 +7,7 @@ import {SignatureValidatorSetup} from "./SignatureValidatorSetup.t.sol";
 
 contract SignatureQuorumValidator_constructor is SignatureValidatorSetup {
   function test_constructor_ForkedChainDetection() public {
-    SignatureQuorumValidatorHelper verifier = new SignatureQuorumValidatorHelper();
+    SignatureQuorumValidatorHelper verifier = new SignatureQuorumValidatorHelper(VERSION_TAG);
 
     address[] memory testSigners = new address[](1);
     testSigners[0] = vm.addr(PRIVATE_KEY_0);
