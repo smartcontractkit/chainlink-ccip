@@ -7,7 +7,7 @@ import {SignatureValidatorSetup} from "./SignatureValidatorSetup.t.sol";
 
 contract ECDSASignatureModule_constructor is SignatureValidatorSetup {
   function test_constructor_ForkedChainDetection() public {
-    ECDSASignatureModuleHelper verifier = new ECDSASignatureModuleHelper(VERSION_TAG);
+    ECDSASignatureModuleHelper verifier = new ECDSASignatureModuleHelper(PROOF_TYPE);
 
     address[] memory testSigners = new address[](1);
     testSigners[0] = vm.addr(PRIVATE_KEY_0);

@@ -48,7 +48,7 @@ contract ECDSASignatureModule_getSignatureConfig is SignatureValidatorSetup {
 
   function test_getSignatureConfig_EmptyConfiguration() public {
     // Deploy new verifier with no initial setup.
-    ECDSASignatureModuleHelper newVerifier = new ECDSASignatureModuleHelper(VERSION_TAG);
+    ECDSASignatureModuleHelper newVerifier = new ECDSASignatureModuleHelper(PROOF_TYPE);
 
     (address[] memory signers, uint8 threshold) = newVerifier.getSignatureConfig(SOURCE_CHAIN_SELECTOR);
 

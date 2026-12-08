@@ -19,7 +19,7 @@ contract SignatureValidatorSetup is BaseTest {
 
   bytes internal constant REPORT = abi.encode("testReport");
 
-  bytes4 internal constant VERSION_TAG = bytes4(keccak256("ECDSASignatureModule 1.0.0"));
+  bytes4 internal constant PROOF_TYPE = bytes4(keccak256("ECDSASignatureModule 1.0.0"));
 
   ECDSASignatureModuleHelper internal s_sigQuorumVerifier;
 
@@ -45,7 +45,7 @@ contract SignatureValidatorSetup is BaseTest {
     // Sort signers and keys by address to ensure proper ordering.
     _sortSignersByAddress();
 
-    s_sigQuorumVerifier = new ECDSASignatureModuleHelper(VERSION_TAG);
+    s_sigQuorumVerifier = new ECDSASignatureModuleHelper(PROOF_TYPE);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
   }
 

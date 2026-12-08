@@ -8,13 +8,12 @@ import {Ownable2Step} from "@chainlink/contracts/src/v0.8/shared/access/Ownable2
 
 contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
   bytes4 internal constant PROOF_TYPE = 0x504F5354; // "POST"
-  bytes4 internal constant VERSION = 0x00000001;
-  bytes4 internal constant OTHER_VERSION = 0x00000002;
+  bytes4 internal constant OTHER_PROOF_TYPE = 0xDEADBEEF;
   uint256 internal constant TREE_HEIGHT = 4;
   uint256 internal constant SIGNER_COUNT = 3;
   uint8 internal constant THRESHOLD = 2;
-  /// @dev Offset of the first Winternitz signature: header (proofType 4 + version 4 + count 2) + signerIndex 1 + leafIndex 4.
-  uint256 internal constant WOTS_SIGNATURE_OFFSET = 15;
+  /// @dev Offset of the first Winternitz signature: header (proofType 4 + count 2) + signerIndex 1 + leafIndex 4.
+  uint256 internal constant WOTS_SIGNATURE_OFFSET = 11;
 
   PqSignatureModule internal s_module;
   KeyMaterial[] internal s_keyMaterials;
@@ -22,7 +21,7 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
   function setUp() public override {
     super.setUp();
 
-    s_module = new PqSignatureModule(TREE_HEIGHT, VERSION);
+    s_module = new PqSignatureModule(TREE_HEIGHT, PROOF_TYPE);
 
     bytes32[] memory roots = new bytes32[](SIGNER_COUNT);
     for (uint256 i; i < SIGNER_COUNT; ++i) {
@@ -54,11 +53,11 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
     uint8[] memory signerIndices,
     uint32[] memory leafIndices
   ) internal view returns (bytes memory body) {
-    bytes32 digest = keccak256(bytes.concat(PROOF_TYPE, VERSION, messageHash));
+    bytes32 digest = keccak256(bytes.concat(PROOF_TYPE, messageHash));
     for (uint256 i; i < signerIndices.length; ++i) {
       body = bytes.concat(body, _signature(signerIndices[i], s_keyMaterials[signerIndices[i]], leafIndices[i], digest));
     }
-    return abi.encodePacked(PROOF_TYPE, VERSION, uint16(signerIndices.length), body);
+    return abi.encodePacked(PROOF_TYPE, uint16(signerIndices.length), body);
   }
 
   function _pair(
@@ -105,8 +104,8 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
     s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, _proof(messageHash, indices, leaves));
   }
 
-  function test_getVersion() public view {
-    assertEq(s_module.getVersion(), VERSION);
+  function test_getProofType() public view {
+    assertEq(s_module.getProofType(), PROOF_TYPE);
   }
 
   // Reverts
@@ -117,13 +116,13 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
     s_module.verifyMessage(DEST_CHAIN_SELECTOR, messageHash, _proof(messageHash, _pair(0, 1), _leaves(0, 0)));
   }
 
-  function test_verifyMessage_RevertWhen_WrongVersion() public {
+  function test_verifyMessage_RevertWhen_WrongProofType() public {
     bytes32 messageHash = keccak256("message");
-    bytes memory proof = _proof(messageHash, _pair(0, 1), _leaves(1, 2));
-    // Overwrite the version field (bytes [4:8]) with a different revision.
-    proof[7] = bytes1(uint8(0x02));
+    bytes32 digest = keccak256(bytes.concat(OTHER_PROOF_TYPE, messageHash));
+    bytes memory body = _signature(0, s_keyMaterials[0], 1, digest);
+    bytes memory proof = abi.encodePacked(OTHER_PROOF_TYPE, uint16(1), body);
 
-    vm.expectRevert(abi.encodeWithSelector(PqSignatureModule.InvalidVersion.selector, OTHER_VERSION));
+    vm.expectRevert(abi.encodeWithSelector(PqSignatureModule.InvalidProofType.selector, OTHER_PROOF_TYPE));
     s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, proof);
   }
 
@@ -147,12 +146,12 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
 
   function test_verifyMessage_RevertWhen_InvalidSigner() public {
     bytes32 messageHash = keccak256("message");
-    bytes32 digest = keccak256(bytes.concat(PROOF_TYPE, VERSION, messageHash));
+    bytes32 digest = keccak256(bytes.concat(PROOF_TYPE, messageHash));
 
     // Tag a valid signature with an out-of-range signer index; pad with a valid one to satisfy the threshold.
     bytes memory body =
       bytes.concat(_signature(3, s_keyMaterials[0], 1, digest), _signature(0, s_keyMaterials[0], 2, digest));
-    bytes memory proof = abi.encodePacked(PROOF_TYPE, VERSION, uint16(2), body);
+    bytes memory proof = abi.encodePacked(PROOF_TYPE, uint16(2), body);
 
     vm.expectRevert(abi.encodeWithSelector(PqSignatureModule.InvalidSigner.selector, 3));
     s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, proof);
@@ -235,11 +234,6 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
 
   function test_constructor_RevertWhen_InvalidTreeHeight() public {
     vm.expectRevert(PqSignatureModule.InvalidTreeHeight.selector);
-    new PqSignatureModule(0, VERSION);
-  }
-
-  function test_constructor_RevertWhen_ZeroVersion() public {
-    vm.expectRevert(abi.encodeWithSelector(PqSignatureModule.InvalidVersion.selector, bytes4(0)));
-    new PqSignatureModule(TREE_HEIGHT, bytes4(0));
+    new PqSignatureModule(0, PROOF_TYPE);
   }
 }

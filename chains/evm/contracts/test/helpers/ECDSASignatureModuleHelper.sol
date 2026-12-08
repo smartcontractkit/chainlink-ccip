@@ -5,8 +5,8 @@ import {ECDSASignatureModule} from "../../ccvs/components/ECDSASignatureModule.s
 
 contract ECDSASignatureModuleHelper is ECDSASignatureModule {
   constructor(
-    bytes4 _versionTag
-  ) ECDSASignatureModule(_versionTag) {}
+    bytes4 proofType
+  ) ECDSASignatureModule(proofType) {}
 
   function validateSignatures(
     uint64 sourceChainSelector,

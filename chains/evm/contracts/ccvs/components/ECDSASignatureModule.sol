@@ -10,9 +10,9 @@ import {EnumerableSet} from "@openzeppelin/contracts@5.3.0/utils/structs/Enumera
 
 /// @notice Proof module that verifies an ECDSA signature quorum over a message hash.
 /// @dev This module owns one specific proof structure:
-///      `[verifierVersion (4 bytes)][signatureLength (2 bytes)][signatures (signatureLength bytes)]`.
-///      The leading `verifierVersion` doubles as the proof-type signal used by the hosting verifier to route
-///      `verifierResults` to this module. The signers sign `keccak256(verifierVersion || messageHash)`.
+///      `[proofType (4 bytes)][signatureLength (2 bytes)][signatures (signatureLength bytes)]`.
+///      The leading `proofType` doubles as the proof-type signal used by the hosting verifier to route
+///      `verifierResults` to this module. The signers sign `keccak256(proofType || messageHash)`.
 /// @dev The module is a standalone contract: it owns its signer configuration and is administered directly by its
 /// owner. It is registered with a verifier through the verifier's module registry.
 contract ECDSASignatureModule is IVerifierModule, Ownable2StepMsgSender {
@@ -33,7 +33,7 @@ contract ECDSASignatureModule is IVerifierModule, Ownable2StepMsgSender {
   error NonOrderedOrNonUniqueSignatures();
   error SignerCannotBeZeroAddress();
   error InvalidVerifierResults();
-  error InvalidCCVVersion(bytes4 verifierVersion);
+  error InvalidProofType(bytes4 proofType);
 
   /// @dev Struct that contains the signer configuration
   struct SignerConfig {
@@ -51,24 +51,24 @@ contract ECDSASignatureModule is IVerifierModule, Ownable2StepMsgSender {
   uint256 internal constant SIGNATURE_LENGTH = 64;
   uint256 internal constant SIGNATURE_COMPONENT_LENGTH = 32;
   uint8 internal constant V_VALUE = 27; // We use ECDSA malleability to have all `v` values be 27.
-  /// @dev The number of bytes allocated to encoding the verifier version (and proof type).
-  uint256 internal constant VERIFIER_VERSION_BYTES = 4;
+  /// @dev The number of bytes allocated to the proof-type field.
+  uint256 internal constant PROOF_TYPE_BYTES = 4;
   /// @dev The number of bytes allocated to encoding the signature length within the verifierResults.
   uint256 internal constant SIGNATURE_LENGTH_BYTES = 2;
 
   uint256 internal immutable i_chainID;
-  /// @dev The verifier version this module accepts. Also acts as this module's proof-type signal.
-  bytes4 internal immutable i_versionTag;
+  /// @dev The proof type this module accepts. Matches the proof-type signal used to route to this module.
+  bytes4 internal immutable i_proofType;
 
   mapping(uint64 sourceChainSelector => SignerConfig cfg) private s_signerConfigs;
 
   EnumerableSet.UintSet private s_configuredChains;
 
   constructor(
-    bytes4 _versionTag
+    bytes4 proofType
   ) {
     i_chainID = block.chainid;
-    i_versionTag = _versionTag;
+    i_proofType = proofType;
   }
 
   /// @inheritdoc IVerifierModule
@@ -77,40 +77,38 @@ contract ECDSASignatureModule is IVerifierModule, Ownable2StepMsgSender {
     bytes32 messageHash,
     bytes calldata verifierResults
   ) external view virtual {
-    if (verifierResults.length < VERIFIER_VERSION_BYTES + SIGNATURE_LENGTH_BYTES) {
+    if (verifierResults.length < PROOF_TYPE_BYTES + SIGNATURE_LENGTH_BYTES) {
       revert InvalidVerifierResults();
     }
 
-    // Any verifierResults submitted to this module should have the expected version.
-    bytes4 verifierVersion = bytes4(verifierResults[:VERIFIER_VERSION_BYTES]);
-    if (verifierVersion != i_versionTag) {
-      revert InvalidCCVVersion(verifierVersion);
+    bytes4 proofType = bytes4(verifierResults[:PROOF_TYPE_BYTES]);
+    if (proofType != i_proofType) {
+      revert InvalidProofType(proofType);
     }
 
     uint256 signatureLength =
-      uint16(bytes2(verifierResults[VERIFIER_VERSION_BYTES:VERIFIER_VERSION_BYTES + SIGNATURE_LENGTH_BYTES]));
-    if (verifierResults.length < VERIFIER_VERSION_BYTES + SIGNATURE_LENGTH_BYTES + signatureLength) {
+      uint16(bytes2(verifierResults[PROOF_TYPE_BYTES:PROOF_TYPE_BYTES + SIGNATURE_LENGTH_BYTES]));
+    if (verifierResults.length < PROOF_TYPE_BYTES + SIGNATURE_LENGTH_BYTES + signatureLength) {
       revert InvalidVerifierResults();
     }
 
-    // Even though the current version of this module only expects the verifier version and signatures to be included
-    // in the verifierResults, bounding it to the given length allows potential forward compatibility with future
+    // Even though the current version of this module only expects the proof type and signatures to be included in
+    // the verifierResults, bounding it to the given length allows potential forward compatibility with future
     // formats that supply more data.
     _validateSignatures(
       sourceChainSelector,
-      // Verifiers sign a concatenation of the verifier version and the message hash.
-      // The version is included so that a resolver can return the correct verifier implementation on destination.
-      // The version must be signed, otherwise any version could be inserted post-signatures.
-      keccak256(bytes.concat(verifierVersion, messageHash)),
-      verifierResults[VERIFIER_VERSION_BYTES
-          + SIGNATURE_LENGTH_BYTES:VERIFIER_VERSION_BYTES + SIGNATURE_LENGTH_BYTES + signatureLength
+      // Signers sign a concatenation of the proof type and the message hash. The proof type is included so that a
+      // resolver can route to the correct verifier and so signatures cannot be replayed under a different proof type.
+      keccak256(bytes.concat(proofType, messageHash)),
+      verifierResults[PROOF_TYPE_BYTES
+          + SIGNATURE_LENGTH_BYTES:PROOF_TYPE_BYTES + SIGNATURE_LENGTH_BYTES + signatureLength
       ]
     );
   }
 
-  /// @notice Returns the verifier version (proof type) this module handles.
-  function versionTag() external view returns (bytes4) {
-    return i_versionTag;
+  /// @notice Returns the proof type this module handles.
+  function getProofType() external view returns (bytes4) {
+    return i_proofType;
   }
 
   /// @notice Validates the signatures of a given hash. IMPORTANT: the signatures must be provided in order of their

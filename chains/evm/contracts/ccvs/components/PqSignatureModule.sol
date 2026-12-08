@@ -24,7 +24,8 @@ import {EnumerableSet} from "@openzeppelin/contracts@5.3.0/utils/structs/Enumera
 ///      where each `signature` is
 ///      `[signerIndex (1 byte)][leafIndex (4 bytes)][wotsSignature (LEN * 32 bytes)][authPath (treeHeight * 32 bytes)]`.
 ///      The leading `proofType` doubles as the proof-type signal used by the hosting verifier to route here, and is
-///      bound into the signed digest for domain separation.
+///      bound into the signed digest for domain separation, so a signature cannot be replayed under a different
+///      proof type.
 /// @dev Simplifications vs. standardized schemes: no WOTS+ key bitmasks/randomization, fixed Winternitz parameter
 /// (w = 16). A production design would use the full WOTS+ construction and a larger tree height.
 contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
@@ -42,7 +43,7 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
   uint256 internal constant LEN = LEN1 + LEN2;
   /// @dev Length of a single Winternitz signature.
   uint256 internal constant WOTS_SIGNATURE_BYTES = LEN * N;
-  /// @dev Length of the proof-type, signer-index and leaf-index fields.
+  /// @dev Length of the proof-type, count, signer-index and leaf-index fields.
   uint256 internal constant PROOF_TYPE_BYTES = 4;
   uint256 internal constant COUNT_BYTES = 2;
   uint256 internal constant SIGNER_INDEX_BYTES = 1;
@@ -51,6 +52,7 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
   uint256 internal constant MAX_SIGNERS = 256;
 
   error InvalidTreeHeight();
+  error InvalidProofType(bytes4 proofType);
   error InvalidSignerConfig();
   error SourceNotConfigured(uint64 sourceChainSelector);
   error InvalidVerifierResults();
@@ -78,6 +80,8 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
     uint8 threshold;
   }
 
+  /// @dev The proof type this module accepts.
+  bytes4 internal immutable i_proofType;
   /// @dev Height of each signer's Merkle tree; each signer can produce up to `2 ** i_treeHeight` signatures.
   uint256 internal immutable i_treeHeight;
   /// @dev Precomputed length of a Merkle authentication path.
@@ -91,9 +95,11 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
   EnumerableSet.UintSet private s_configuredChains;
 
   constructor(
-    uint256 treeHeight
+    uint256 treeHeight,
+    bytes4 proofType
   ) {
     if (treeHeight == 0 || treeHeight > 32) revert InvalidTreeHeight();
+    i_proofType = proofType;
     i_treeHeight = treeHeight;
     i_authPathBytes = treeHeight * N;
     i_signatureBytes = SIGNER_INDEX_BYTES + LEAF_INDEX_BYTES + WOTS_SIGNATURE_BYTES + i_authPathBytes;
@@ -111,29 +117,34 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
       revert SourceNotConfigured(sourceChainSelector);
     }
 
-    if (verifierResults.length < PROOF_TYPE_BYTES + COUNT_BYTES) {
+    uint256 headerBytes = PROOF_TYPE_BYTES + COUNT_BYTES;
+    if (verifierResults.length < headerBytes) {
       revert InvalidVerifierResults();
     }
 
     bytes4 proofType = bytes4(verifierResults[:PROOF_TYPE_BYTES]);
-    uint256 count = uint16(bytes2(verifierResults[PROOF_TYPE_BYTES:PROOF_TYPE_BYTES + COUNT_BYTES]));
+    if (proofType != i_proofType) {
+      revert InvalidProofType(proofType);
+    }
+
+    uint256 count = uint16(bytes2(verifierResults[PROOF_TYPE_BYTES:headerBytes]));
 
     if (count < threshold) {
       revert WrongNumberOfSignatures();
     }
 
     uint256 signatureBytes = i_signatureBytes;
-    if (verifierResults.length < PROOF_TYPE_BYTES + COUNT_BYTES + count * signatureBytes) {
+    if (verifierResults.length < headerBytes + count * signatureBytes) {
       revert InvalidVerifierResults();
     }
 
-    // The proof type is bound into the digest so a signature cannot be replayed under a different proof type.
+    // The proof type is bound into the digest for domain separation.
     bytes32 digest = keccak256(bytes.concat(proofType, messageHash));
 
     uint256 rootsLength = cfg.roots.length;
     // Bitmap of signer indices already seen, to reject duplicate signatures.
     uint256 seen;
-    uint256 offset = PROOF_TYPE_BYTES + COUNT_BYTES;
+    uint256 offset = headerBytes;
 
     for (uint256 i; i < count; ++i) {
       uint8 signerIndex = uint8(verifierResults[offset]);
@@ -251,6 +262,11 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
     assembly {
       mstore(add(add(data, 32), mul(index, 32)), value)
     }
+  }
+
+  /// @notice Returns the proof type this module accepts.
+  function getProofType() external view returns (bytes4) {
+    return i_proofType;
   }
 
   /// @notice Returns the signer configuration for a source chain.

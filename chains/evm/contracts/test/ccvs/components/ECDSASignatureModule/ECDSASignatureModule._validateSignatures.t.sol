@@ -56,7 +56,7 @@ contract ECDSASignatureModule_validateSignatures is SignatureValidatorSetup {
 
   function test_validateSignatures_RevertWhen_NoSignersConfiguredOnSource() public {
     // Deploy new verifier with no signers.
-    ECDSASignatureModuleHelper newVerifier = new ECDSASignatureModuleHelper(VERSION_TAG);
+    ECDSASignatureModuleHelper newVerifier = new ECDSASignatureModuleHelper(PROOF_TYPE);
 
     vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.SourceNotConfigured.selector, SOURCE_CHAIN_SELECTOR));
     newVerifier.validateSignatures(SOURCE_CHAIN_SELECTOR, TEST_HASH, "");
