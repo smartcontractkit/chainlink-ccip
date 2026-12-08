@@ -11,9 +11,9 @@ import {EnumerableSet} from "@openzeppelin/contracts@5.3.0/utils/structs/Enumera
 /// @notice Proof module that verifies an ECDSA signature quorum over a message hash.
 /// @dev This module owns one specific proof structure:
 ///      `[signatureLength (2 bytes)][signatures (signatureLength bytes)]`.
-///      The hosting verifier forwards only this segment to the module (the scheme/proof-type signal is part of the
-///      verifier's combination, not the segment). The signers sign `keccak256(proofType || messageHash)`, where
-///      `proofType` is this module's configured proof type.
+///      The hosting verifier forwards only this segment to the module. The signers sign
+///      `keccak256(proofType || messageHash)`, where `proofType` is the proof type the verifier passes in (and which
+///      must equal this module's configured proof type).
 /// @dev The module is a standalone contract: it owns its signer configuration and is administered directly by its
 /// owner. It is registered with a verifier through the verifier's module registry.
 contract ECDSASignatureModule is IVerifierModule, Ownable2StepMsgSender {
@@ -34,6 +34,7 @@ contract ECDSASignatureModule is IVerifierModule, Ownable2StepMsgSender {
   error NonOrderedOrNonUniqueSignatures();
   error SignerCannotBeZeroAddress();
   error InvalidVerifierResults();
+  error InvalidProofType(bytes4 proofType);
 
   /// @dev Struct that contains the signer configuration
   struct SignerConfig {
@@ -73,8 +74,13 @@ contract ECDSASignatureModule is IVerifierModule, Ownable2StepMsgSender {
   function verifyMessage(
     uint64 sourceChainSelector,
     bytes32 messageHash,
+    bytes4 proofType,
     bytes calldata verifierResults
   ) external view virtual {
+    if (proofType != i_proofType) {
+      revert InvalidProofType(proofType);
+    }
+
     if (verifierResults.length < SIGNATURE_LENGTH_BYTES) {
       revert InvalidVerifierResults();
     }
@@ -89,9 +95,9 @@ contract ECDSASignatureModule is IVerifierModule, Ownable2StepMsgSender {
     // supply more data.
     _validateSignatures(
       sourceChainSelector,
-      // Signers sign a concatenation of the proof type and the message hash. The proof type is included so that a
-      // resolver can route to the correct verifier and so signatures cannot be replayed under a different proof type.
-      keccak256(bytes.concat(i_proofType, messageHash)),
+      // Signers sign a concatenation of the proof type and the message hash, so signatures cannot be replayed under a
+      // different proof type.
+      keccak256(bytes.concat(proofType, messageHash)),
       verifierResults[SIGNATURE_LENGTH_BYTES:SIGNATURE_LENGTH_BYTES + signatureLength]
     );
   }

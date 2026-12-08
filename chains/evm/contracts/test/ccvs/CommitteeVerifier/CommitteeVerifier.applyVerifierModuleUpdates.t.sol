@@ -10,6 +10,7 @@ import {Ownable2Step} from "@chainlink/contracts/src/v0.8/shared/access/Ownable2
 
 contract CommitteeVerifier_applyVerifierModuleUpdates is CommitteeVerifierSetup {
   bytes4 internal constant MOCK_PROOF_TYPE = 0xAABBCCDD;
+  bytes4 internal constant HIGH_PROOF_TYPE = 0xFFFFFFFF;
   bytes4 internal constant UNKNOWN_PROOF_TYPE = 0x01020304;
 
   function _registerMockModule(
@@ -39,7 +40,7 @@ contract CommitteeVerifier_applyVerifierModuleUpdates is CommitteeVerifierSetup 
     s_committeeVerifier.applyVerifierCombinationUpdates(args);
   }
 
-  /// @dev Packs scheme ids in order into a combination, left-aligned.
+  /// @dev Packs scheme ids in order into a combination, left-aligned. Callers must pass ascending ids.
   function _pack(
     bytes4[] memory schemes
   ) internal pure returns (bytes32 combination) {
@@ -102,7 +103,7 @@ contract CommitteeVerifier_applyVerifierModuleUpdates is CommitteeVerifierSetup 
   function test_applyVerifierCombinationUpdates_AddsMultiSchemeCombination() public {
     bytes4[] memory schemes = new bytes4[](2);
     schemes[0] = VERSION_TAG_V2_0_0;
-    schemes[1] = MOCK_PROOF_TYPE;
+    schemes[1] = HIGH_PROOF_TYPE;
     bytes32 combination = _pack(schemes);
 
     _setCombination(combination, true);
@@ -127,11 +128,11 @@ contract CommitteeVerifier_applyVerifierModuleUpdates is CommitteeVerifierSetup 
   // Multi-protocol routing
 
   function test_verifyMessage_RoutesAcrossSchemesInOrder() public {
-    _registerMockModule(MOCK_PROOF_TYPE);
+    _registerMockModule(HIGH_PROOF_TYPE);
 
     bytes4[] memory schemes = new bytes4[](2);
     schemes[0] = VERSION_TAG_V2_0_0;
-    schemes[1] = MOCK_PROOF_TYPE;
+    schemes[1] = HIGH_PROOF_TYPE;
     bytes32 combination = _pack(schemes);
     _setCombination(combination, true);
 
@@ -144,13 +145,18 @@ contract CommitteeVerifier_applyVerifierModuleUpdates is CommitteeVerifierSetup 
     // Mock segment: arbitrary bytes; the mock reverts with the args it received.
     bytes memory mockSegment = hex"deadbeef";
 
-    bytes memory verifierResults =
-      abi.encodePacked(combination, uint16(ecdsaSegment.length), ecdsaSegment, uint16(mockSegment.length), mockSegment);
+    bytes memory verifierResults = abi.encodePacked(
+      s_versionTag, combination, uint32(ecdsaSegment.length), ecdsaSegment, uint32(mockSegment.length), mockSegment
+    );
 
-    // The ECDSA segment is verified first, then the mock module receives only its own segment.
+    // The ECDSA segment is verified first, then the mock module receives only its own segment and proof type.
     vm.expectRevert(
       abi.encodeWithSelector(
-        MockVerifierModule.MockModuleCalled.selector, message.sourceChainSelector, messageHash, mockSegment
+        MockVerifierModule.MockModuleCalled.selector,
+        message.sourceChainSelector,
+        messageHash,
+        HIGH_PROOF_TYPE,
+        mockSegment
       )
     );
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
@@ -176,6 +182,12 @@ contract CommitteeVerifier_applyVerifierModuleUpdates is CommitteeVerifierSetup 
     s_committeeVerifier.applyVerifierModuleUpdates(args);
   }
 
+  function test_applyVerifierModuleUpdates_RevertWhen_ProofTypeInUse() public {
+    // The ECDSA proof type is referenced by the allowed single-scheme combination.
+    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.CannotRemoveProofTypeInUse.selector, VERSION_TAG_V2_0_0));
+    _removeModule(VERSION_TAG_V2_0_0);
+  }
+
   function test_applyVerifierCombinationUpdates_RevertWhen_NotOwner() public {
     bytes4[] memory schemes = new bytes4[](1);
     schemes[0] = MOCK_PROOF_TYPE;
@@ -195,12 +207,20 @@ contract CommitteeVerifier_applyVerifierModuleUpdates is CommitteeVerifierSetup 
     _setCombination(bytes32(0), true);
   }
 
-  function test_applyVerifierCombinationUpdates_RevertWhen_NonCanonical() public {
-    // scheme, then zero, then scheme: not a canonical packed list.
-    bytes4[] memory schemes = new bytes4[](3);
-    schemes[0] = VERSION_TAG_V2_0_0;
-    schemes[1] = bytes4(0);
-    schemes[2] = MOCK_PROOF_TYPE;
+  function test_applyVerifierCombinationUpdates_RevertWhen_DuplicateScheme() public {
+    bytes4[] memory schemes = new bytes4[](2);
+    schemes[0] = MOCK_PROOF_TYPE;
+    schemes[1] = MOCK_PROOF_TYPE;
+    bytes32 combination = _pack(schemes);
+
+    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.InvalidCombination.selector, combination));
+    _setCombination(combination, true);
+  }
+
+  function test_applyVerifierCombinationUpdates_RevertWhen_OutOfOrder() public {
+    bytes4[] memory schemes = new bytes4[](2);
+    schemes[0] = HIGH_PROOF_TYPE;
+    schemes[1] = MOCK_PROOF_TYPE;
     bytes32 combination = _pack(schemes);
 
     vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.InvalidCombination.selector, combination));

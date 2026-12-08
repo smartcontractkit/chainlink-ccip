@@ -126,7 +126,9 @@ contract e2e_feeWithdrawal is OnRampSetup, RouterFixture {
       CommitteeVerifier.DynamicConfig({feeAggregator: s_feeAggregator, allowlistAdmin: address(0)}),
       new string[](0),
       address(s_mockRMNRemote),
-      COMMITTEE_VERSION_TAG_V2_0_0
+      COMMITTEE_VERSION_TAG_V2_0_0,
+      new bytes32[](0),
+      bytes32(0)
     );
 
     // Configure verifier for destination chain

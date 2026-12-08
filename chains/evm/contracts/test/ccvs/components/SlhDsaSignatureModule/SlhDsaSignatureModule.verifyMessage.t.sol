@@ -47,7 +47,7 @@ contract SlhDsaSignatureModule_verifyMessage is BaseTest {
     bytes32 messageHash = keccak256("message");
     _mockPrecompile(messageHash, 1);
 
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, SIGNATURE);
+    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, SIGNATURE);
   }
 
   function test_verifyMessage_RevertWhen_InvalidProof() public {
@@ -55,7 +55,7 @@ contract SlhDsaSignatureModule_verifyMessage is BaseTest {
     _mockPrecompile(messageHash, 0);
 
     vm.expectRevert(SlhDsaSignatureModule.InvalidProof.selector);
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, SIGNATURE);
+    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, SIGNATURE);
   }
 
   function test_verifyMessage_RevertWhen_UnexpectedReturnWord() public {
@@ -63,13 +63,13 @@ contract SlhDsaSignatureModule_verifyMessage is BaseTest {
     _mockPrecompile(messageHash, 2);
 
     vm.expectRevert(SlhDsaSignatureModule.InvalidProof.selector);
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, SIGNATURE);
+    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, SIGNATURE);
   }
 
   function test_verifyMessage_RevertWhen_SourceNotConfigured() public {
     bytes32 messageHash = keccak256("message");
     vm.expectRevert(abi.encodeWithSelector(SlhDsaSignatureModule.SourceNotConfigured.selector, DEST_CHAIN_SELECTOR));
-    s_module.verifyMessage(DEST_CHAIN_SELECTOR, messageHash, SIGNATURE);
+    s_module.verifyMessage(DEST_CHAIN_SELECTOR, messageHash, PROOF_TYPE, SIGNATURE);
   }
 
   function test_getProofType() public view {
@@ -87,7 +87,7 @@ contract SlhDsaSignatureModule_verifyMessage is BaseTest {
 
     bytes32 messageHash = keccak256("message");
     vm.expectRevert(abi.encodeWithSelector(SlhDsaSignatureModule.SourceNotConfigured.selector, SOURCE_CHAIN_SELECTOR));
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, SIGNATURE);
+    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, SIGNATURE);
   }
 
   function test_applyPublicKeyUpdates_RevertWhen_NotOwner() public {

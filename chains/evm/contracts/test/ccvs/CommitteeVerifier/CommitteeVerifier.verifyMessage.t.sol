@@ -8,12 +8,13 @@ import {MessageV1Codec} from "../../../libraries/MessageV1Codec.sol";
 import {CommitteeVerifierSetup} from "./CommitteeVerifierSetup.t.sol";
 
 contract CommitteeVerifier_verifyMessage is CommitteeVerifierSetup {
-  /// @dev Builds the framed verifierResults for the single-scheme ECDSA combination.
+  /// @dev Builds the framed verifierResults for the single-scheme ECDSA combination:
+  ///      `[versionTag:4][combination:32][segmentLength:4][segment]`.
   function _verifierResults(
     bytes memory signatures
   ) internal view returns (bytes memory) {
     bytes memory segment = abi.encodePacked(uint16(signatures.length), signatures);
-    return abi.encodePacked(s_combination, uint16(segment.length), segment);
+    return abi.encodePacked(s_versionTag, s_combination, uint32(segment.length), segment);
   }
 
   function _signedResults(
@@ -51,12 +52,23 @@ contract CommitteeVerifier_verifyMessage is CommitteeVerifierSetup {
     s_committeeVerifier.verifyMessage(message, messageHash, hex"0102");
   }
 
+  function test_verifyMessage_RevertWhen_InvalidVerifierVersion() public {
+    (MessageV1Codec.MessageV1 memory message,) = _generateBasicMessageV1();
+    bytes32 messageHash = _generateMessageHash(message);
+
+    bytes4 badVersion = 0xDEADBEEF;
+    bytes memory verifierResults = abi.encodePacked(badVersion, s_combination, uint32(0));
+
+    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.InvalidVerifierVersion.selector, badVersion));
+    s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
+  }
+
   function test_verifyMessage_RevertWhen_CombinationNotAllowed() public {
     (MessageV1Codec.MessageV1 memory message,) = _generateBasicMessageV1();
     bytes32 messageHash = _generateMessageHash(message);
 
     bytes32 badCombination = bytes32(bytes4(0xDEADBEEF));
-    bytes memory verifierResults = abi.encodePacked(badCombination, uint16(0));
+    bytes memory verifierResults = abi.encodePacked(s_versionTag, badCombination, uint32(0));
 
     vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.CombinationNotAllowed.selector, badCombination));
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
@@ -67,7 +79,7 @@ contract CommitteeVerifier_verifyMessage is CommitteeVerifierSetup {
     bytes32 messageHash = _generateMessageHash(message);
 
     // Claim a 100-byte segment but provide none.
-    bytes memory verifierResults = abi.encodePacked(s_combination, uint16(100));
+    bytes memory verifierResults = abi.encodePacked(s_versionTag, s_combination, uint32(100));
 
     vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.InvalidVerifierResults.selector));
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
@@ -78,7 +90,7 @@ contract CommitteeVerifier_verifyMessage is CommitteeVerifierSetup {
     bytes32 messageHash = _generateMessageHash(message);
 
     // Combination is allowed but its segment is empty; the ECDSA module rejects it.
-    bytes memory verifierResults = abi.encodePacked(s_combination, uint16(0));
+    bytes memory verifierResults = abi.encodePacked(s_versionTag, s_combination, uint32(0));
 
     vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.InvalidVerifierResults.selector));
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
@@ -90,7 +102,7 @@ contract CommitteeVerifier_verifyMessage is CommitteeVerifierSetup {
 
     // Segment claims 100 signature bytes but only provides 1.
     bytes memory segment = abi.encodePacked(uint16(100), hex"ab");
-    bytes memory verifierResults = abi.encodePacked(s_combination, uint16(segment.length), segment);
+    bytes memory verifierResults = abi.encodePacked(s_versionTag, s_combination, uint32(segment.length), segment);
 
     vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.InvalidVerifierResults.selector));
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
@@ -108,7 +120,7 @@ contract CommitteeVerifier_verifyMessage is CommitteeVerifierSetup {
     combinationArgs[0] = CommitteeVerifier.VerifierCombinationArgs({combination: orphanCombination, allowed: true});
     s_committeeVerifier.applyVerifierCombinationUpdates(combinationArgs);
 
-    bytes memory verifierResults = abi.encodePacked(orphanCombination, uint16(0));
+    bytes memory verifierResults = abi.encodePacked(s_versionTag, orphanCombination, uint32(0));
 
     vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.UnsupportedProofType.selector, orphanScheme));
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);

@@ -79,13 +79,19 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
 
   function test_verifyMessage_ThresholdMet() public view {
     bytes32 messageHash = keccak256("message");
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, _proof(messageHash, _pair(0, 1), _leaves(1, 2)));
+    s_module.verifyMessage(
+      SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, _proof(messageHash, _pair(0, 1), _leaves(1, 2))
+    );
   }
 
   function test_verifyMessage_DifferentSignerSubsets() public view {
     bytes32 messageHash = keccak256("message");
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, _proof(messageHash, _pair(1, 2), _leaves(3, 4)));
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, _proof(messageHash, _pair(0, 2), _leaves(5, 6)));
+    s_module.verifyMessage(
+      SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, _proof(messageHash, _pair(1, 2), _leaves(3, 4))
+    );
+    s_module.verifyMessage(
+      SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, _proof(messageHash, _pair(0, 2), _leaves(5, 6))
+    );
   }
 
   function test_verifyMessage_MoreThanThreshold() public view {
@@ -100,7 +106,7 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
     leaves[1] = 8;
     leaves[2] = 9;
 
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, _proof(messageHash, indices, leaves));
+    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, _proof(messageHash, indices, leaves));
   }
 
   function test_getProofType() public view {
@@ -112,7 +118,9 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
   function test_verifyMessage_RevertWhen_SourceNotConfigured() public {
     bytes32 messageHash = keccak256("message");
     vm.expectRevert(abi.encodeWithSelector(PqSignatureModule.SourceNotConfigured.selector, DEST_CHAIN_SELECTOR));
-    s_module.verifyMessage(DEST_CHAIN_SELECTOR, messageHash, _proof(messageHash, _pair(0, 1), _leaves(0, 0)));
+    s_module.verifyMessage(
+      DEST_CHAIN_SELECTOR, messageHash, PROOF_TYPE, _proof(messageHash, _pair(0, 1), _leaves(0, 0))
+    );
   }
 
   function test_verifyMessage_RevertWhen_BelowThreshold() public {
@@ -124,13 +132,15 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
     leaves[0] = 1;
 
     vm.expectRevert(PqSignatureModule.WrongNumberOfSignatures.selector);
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, _proof(messageHash, indices, leaves));
+    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, _proof(messageHash, indices, leaves));
   }
 
   function test_verifyMessage_RevertWhen_DuplicateSigner() public {
     bytes32 messageHash = keccak256("message");
     vm.expectRevert(abi.encodeWithSelector(PqSignatureModule.DuplicateSigner.selector, 1));
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, _proof(messageHash, _pair(1, 1), _leaves(1, 2)));
+    s_module.verifyMessage(
+      SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, _proof(messageHash, _pair(1, 1), _leaves(1, 2))
+    );
   }
 
   function test_verifyMessage_RevertWhen_InvalidSigner() public {
@@ -143,7 +153,7 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
     bytes memory proof = abi.encodePacked(uint16(2), body);
 
     vm.expectRevert(abi.encodeWithSelector(PqSignatureModule.InvalidSigner.selector, 3));
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, proof);
+    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, proof);
   }
 
   function test_verifyMessage_RevertWhen_TamperedSignature() public {
@@ -155,7 +165,7 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
     proof[offset] = bytes1(uint8(proof[offset]) ^ 0xFF);
 
     vm.expectRevert(PqSignatureModule.InvalidProof.selector);
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, proof);
+    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, proof);
   }
 
   function test_verifyMessage_RevertWhen_WrongMessage() public {
@@ -163,12 +173,12 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
     bytes memory proof = _proof(messageHash, _pair(0, 1), _leaves(1, 2));
 
     vm.expectRevert(PqSignatureModule.InvalidProof.selector);
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, keccak256("tampered"), proof);
+    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, keccak256("tampered"), PROOF_TYPE, proof);
   }
 
   function test_verifyMessage_RevertWhen_InvalidVerifierResults() public {
     vm.expectRevert(PqSignatureModule.InvalidVerifierResults.selector);
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, keccak256("message"), hex"0102");
+    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, keccak256("message"), PROOF_TYPE, hex"0102");
   }
 
   // Config
@@ -186,7 +196,9 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
 
     bytes32 messageHash = keccak256("message");
     vm.expectRevert(abi.encodeWithSelector(PqSignatureModule.SourceNotConfigured.selector, SOURCE_CHAIN_SELECTOR));
-    s_module.verifyMessage(SOURCE_CHAIN_SELECTOR, messageHash, _proof(messageHash, _pair(0, 1), _leaves(1, 2)));
+    s_module.verifyMessage(
+      SOURCE_CHAIN_SELECTOR, messageHash, PROOF_TYPE, _proof(messageHash, _pair(0, 1), _leaves(1, 2))
+    );
   }
 
   function test_applySignerConfigUpdates_RevertWhen_NotOwner() public {

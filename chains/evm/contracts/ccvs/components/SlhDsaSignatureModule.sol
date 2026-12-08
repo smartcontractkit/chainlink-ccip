@@ -28,6 +28,7 @@ contract SlhDsaSignatureModule is IVerifierModule, Ownable2StepMsgSender {
   address public constant SLH_DSA_SHA2_128S_PRECOMPILE = address(0x15);
 
   error SourceNotConfigured(uint64 sourceChainSelector);
+  error InvalidProofType(bytes4 proofType);
   error InvalidProof();
 
   /// @param sourceChainSelector The source chain the public key applies to.
@@ -58,15 +59,20 @@ contract SlhDsaSignatureModule is IVerifierModule, Ownable2StepMsgSender {
   function verifyMessage(
     uint64 sourceChainSelector,
     bytes32 messageHash,
+    bytes4 proofType,
     bytes calldata verifierResults
   ) external view virtual {
+    if (proofType != i_proofType) {
+      revert InvalidProofType(proofType);
+    }
+
     bytes memory publicKey = s_publicKeys[sourceChainSelector];
     if (publicKey.length == 0) {
       revert SourceNotConfigured(sourceChainSelector);
     }
 
     // The proof type is bound into the message for domain separation.
-    bytes memory message = abi.encodePacked(i_proofType, messageHash);
+    bytes memory message = abi.encodePacked(proofType, messageHash);
 
     // EIP-8800 input is `publicKey ++ signature ++ message` with no length prefixes.
     (bool success, bytes memory result) =

@@ -51,6 +51,7 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
   uint256 internal constant MAX_SIGNERS = 256;
 
   error InvalidTreeHeight();
+  error InvalidProofType(bytes4 proofType);
   error InvalidSignerConfig();
   error SourceNotConfigured(uint64 sourceChainSelector);
   error InvalidVerifierResults();
@@ -107,8 +108,13 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
   function verifyMessage(
     uint64 sourceChainSelector,
     bytes32 messageHash,
+    bytes4 proofType,
     bytes calldata verifierResults
   ) external view virtual {
+    if (proofType != i_proofType) {
+      revert InvalidProofType(proofType);
+    }
+
     SignerConfig storage cfg = s_signerConfigs[sourceChainSelector];
     uint256 threshold = cfg.threshold;
     if (threshold == 0) {
@@ -134,7 +140,7 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
       cfg,
       count,
       // The proof type is bound into the digest for domain separation.
-      keccak256(bytes.concat(i_proofType, messageHash)),
+      keccak256(bytes.concat(proofType, messageHash)),
       verifierResults
     );
   }

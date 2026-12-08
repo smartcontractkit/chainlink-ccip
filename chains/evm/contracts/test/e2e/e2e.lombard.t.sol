@@ -74,7 +74,9 @@ contract e2e_lombard is OnRampSetup, RouterFixture {
       CommitteeVerifier.DynamicConfig({feeAggregator: address(1), allowlistAdmin: address(0)}),
       new string[](0),
       address(s_mockRMNRemote),
-      COMMITTEE_VERSION_TAG_V2_0_0
+      COMMITTEE_VERSION_TAG_V2_0_0,
+      new bytes32[](0),
+      bytes32(0)
     );
 
     BaseVerifier.RemoteChainConfigArgs[] memory destChainConfigs = new BaseVerifier.RemoteChainConfigArgs[](1);

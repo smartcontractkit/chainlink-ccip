@@ -19,23 +19,25 @@ import {EnumerableSet} from "@openzeppelin/contracts@5.3.0/utils/structs/Enumera
 /// post-quantum scheme, a ZK proof, a light-client update) is implemented by a separate `IVerifierModule` contract.
 /// This contract intentionally knows nothing about any specific proof structure.
 /// @dev Multi-protocol verification: a message may be verified by an ordered combination of one or more schemes. The
-/// allowed combinations are registered explicitly; each is a `bytes32` packing an ordered list of 4-byte proof-type
-/// ids (up to `MAX_SCHEMES`). The `verifierResults` carry the combination followed by one length-prefixed segment per
-/// scheme, and the verifier forwards only the relevant segment to each scheme's module.
-/// @dev The committeeVerifier does NOT have built in domain separation. This means that if you want to run multiple
-/// instances, you should ensure that each has a distinct set of signers. Additional defence in depth can be achieved by
-/// ensuring that each instance uses a non-overlapping version tag, as the version tag is included in the signed data
-/// and can therefore function as a domain separator. The committeeVerifier is designed to be used with a
-/// VersionedVerifierResolver, which will route messages to the correct verifier implementation based on the version tag
-/// included in the signed data. Using a version tag for the wrong verifier would likely result in a failure in the
-/// resolver, serving as additional protection against exploiting overlapping signer sets. We still highly recommend
-/// using non-overlapping signer sets regardless of version tag usage, as this would provide the strongest protection
-/// against potential signature replay attacks across different instances of the committeeVerifier.
+/// allowed combinations are registered explicitly; each is a `bytes32` packing an ordered, strictly ascending list of
+/// 4-byte proof-type ids (up to `MAX_SCHEMES`). The `verifierResults` are laid out as
+/// `[versionTag (4 bytes)][combination (32 bytes)][segmentLength (4 bytes)][segment]...`: the leading version tag lets
+/// the `VersionedVerifierResolver` route to this verifier, and the verifier forwards only the relevant segment to each
+/// scheme's module.
+/// @dev SECURITY EQUALS THE WEAKEST ALLOWED COMBINATION. A message is accepted only if its combination is allowed, so
+/// this verifier is only as strong as its weakest allowed combination. Adding a combination that includes a weak or
+/// experimental scheme lowers the bar for every message that may select it, so only allow combinations whose every
+/// scheme is trusted for the value being secured.
+/// @dev The version tag is NOT part of the signed data. It identifies this verifier for the `VersionedVerifierResolver`
+/// and is re-checked on the destination; it is not a signature domain separator. Signers sign
+/// `keccak256(proofType || messageHash)`, so the proof type is the domain separator. Run multiple instances only with
+/// non-overlapping signer sets and non-overlapping proof types.
 /// @dev Source and destination responsibilities are combined to enable a single proxy address for a CCV on each chain.
 contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, BaseVerifier {
   using EnumerableSet for EnumerableSet.Bytes32Set;
 
   error InvalidVerifierResults();
+  error InvalidVerifierVersion(bytes4 version);
   error OnlyCallableByOwnerOrAllowlistAdmin();
   error MustBeProposedStorageLocationsAdmin();
   error OnlyCallableByStorageLocationsAdmin();
@@ -44,6 +46,7 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
   error InvalidCombination(bytes32 combination);
   error CombinationNotAllowed(bytes32 combination);
   error CannotRemovePreferredCombination(bytes32 combination);
+  error CannotRemoveProofTypeInUse(bytes4 proofType);
 
   event ConfigSet(DynamicConfig dynamicConfig);
   event StorageLocationsAdminTransferRequested(address indexed from, address indexed to);
@@ -72,8 +75,10 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
   }
 
   // STATIC CONFIG
-  string public constant override typeAndVersion = "CommitteeVerifier 2.0.0";
+  string public constant override typeAndVersion = "CommitteeVerifier 2.2.0";
 
+  /// @dev The number of bytes in the leading verifier version tag, used by the resolver to route inbound traffic.
+  uint256 internal constant VERSION_TAG_BYTES = 4;
   /// @dev The number of bytes in a proof-type (scheme) id.
   uint256 internal constant SCHEME_ID_BYTES = 4;
   /// @dev The number of bytes in a combination (a packed, ordered list of scheme ids).
@@ -81,7 +86,9 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
   /// @dev The maximum number of schemes in a combination.
   uint256 internal constant MAX_SCHEMES = COMBINATION_BYTES / SCHEME_ID_BYTES;
   /// @dev The number of bytes in each segment's length prefix.
-  uint256 internal constant SEGMENT_LENGTH_BYTES = 2;
+  uint256 internal constant SEGMENT_LENGTH_BYTES = 4;
+  /// @dev The offset at which the combination starts, after the version tag.
+  uint256 internal constant COMBINATION_OFFSET = VERSION_TAG_BYTES;
 
   // DYNAMIC CONFIG
   DynamicConfig private s_dynamicConfig;
@@ -97,19 +104,36 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
   EnumerableSet.Bytes32Set private s_supportedProofTypes;
   /// @dev The set of allowed combinations (packed, ordered lists of proof types).
   EnumerableSet.Bytes32Set private s_allowedCombinations;
-  /// @dev The combination off-chain executors should produce verification results for. Defaults to a single-scheme
-  /// combination of this verifier's version tag.
+  /// @dev The combination off-chain executors should produce verification results for. Unset (zero) until the owner
+  /// explicitly sets it; it is never defaulted.
   bytes32 private s_preferredCombination;
 
   constructor(
     DynamicConfig memory dynamicConfig,
     string[] memory storageLocations,
     address rmn,
-    bytes4 versionTag
+    bytes4 versionTag,
+    bytes32[] memory allowedCombinations,
+    bytes32 preferredCombination
   ) BaseVerifier(storageLocations, rmn, versionTag) {
     _setDynamicConfig(dynamicConfig);
     s_storageLocationsAdmin = msg.sender;
-    s_preferredCombination = bytes32(versionTag);
+
+    // Register the initial allowed combinations.
+    for (uint256 i; i < allowedCombinations.length; ++i) {
+      _validateCombination(allowedCombinations[i]);
+      s_allowedCombinations.add(allowedCombinations[i]);
+      emit VerifierCombinationSet(allowedCombinations[i], true);
+    }
+
+    // The preferred combination, if set, must be one of the allowed combinations.
+    if (preferredCombination != bytes32(0)) {
+      if (!s_allowedCombinations.contains(preferredCombination)) {
+        revert CombinationNotAllowed(preferredCombination);
+      }
+      s_preferredCombination = preferredCombination;
+      emit PreferredCombinationSet(preferredCombination);
+    }
   }
 
   /// @inheritdoc ICrossChainVerifierV1
@@ -137,18 +161,24 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
   ) external view virtual {
     _assertNotCursedByRMN(message.sourceChainSelector);
 
-    if (verifierResults.length < COMBINATION_BYTES) {
+    if (verifierResults.length < VERSION_TAG_BYTES + COMBINATION_BYTES) {
       revert InvalidVerifierResults();
     }
 
-    bytes32 combination = bytes32(verifierResults[:COMBINATION_BYTES]);
+    // The leading version tag lets the resolver route to this verifier; re-check it here for direct calls.
+    bytes4 version = bytes4(verifierResults[:VERSION_TAG_BYTES]);
+    if (version != versionTag()) {
+      revert InvalidVerifierVersion(version);
+    }
+
+    bytes32 combination = bytes32(verifierResults[VERSION_TAG_BYTES:VERSION_TAG_BYTES + COMBINATION_BYTES]);
     if (!s_allowedCombinations.contains(combination)) {
       revert CombinationNotAllowed(combination);
     }
 
     // Walk the packed combination in order, routing each length-prefixed segment to its scheme's module. Routing is
     // strict: an unregistered scheme reverts.
-    uint256 offset = COMBINATION_BYTES;
+    uint256 offset = VERSION_TAG_BYTES + COMBINATION_BYTES;
     for (uint256 i; i < MAX_SCHEMES; ++i) {
       bytes4 proofType = bytes4(combination << (i * SCHEME_ID_BYTES * 8));
       // A zero scheme id terminates the packed combination.
@@ -158,7 +188,7 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
         revert InvalidVerifierResults();
       }
 
-      uint256 segmentLength = uint16(bytes2(verifierResults[offset:offset + SEGMENT_LENGTH_BYTES]));
+      uint256 segmentLength = uint32(bytes4(verifierResults[offset:offset + SEGMENT_LENGTH_BYTES]));
       offset += SEGMENT_LENGTH_BYTES;
       if (verifierResults.length < offset + segmentLength) {
         revert InvalidVerifierResults();
@@ -169,8 +199,10 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
         revert UnsupportedProofType(proofType);
       }
 
-      // Only the relevant segment is forwarded to the module, which uses its stored proof type for domain separation.
-      module.verifyMessage(message.sourceChainSelector, messageHash, verifierResults[offset:offset + segmentLength]);
+      // Only the relevant segment is forwarded to the module, along with the proof type it must confirm.
+      module.verifyMessage(
+        message.sourceChainSelector, messageHash, proofType, verifierResults[offset:offset + segmentLength]
+      );
       offset += segmentLength;
     }
   }
@@ -193,7 +225,13 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
       }
 
       if (address(arg.module) == address(0)) {
-        if (s_supportedProofTypes.remove(bytes32(arg.proofType))) {
+        if (s_supportedProofTypes.contains(bytes32(arg.proofType))) {
+          // A proof type referenced by any allowed combination (which includes the preferred one) cannot be removed.
+          if (_isProofTypeInUse(arg.proofType)) {
+            revert CannotRemoveProofTypeInUse(arg.proofType);
+          }
+
+          s_supportedProofTypes.remove(bytes32(arg.proofType));
           delete s_verifierModules[arg.proofType];
           emit VerifierModuleRemoved(arg.proofType);
         }
@@ -283,24 +321,47 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
     emit PreferredCombinationSet(combination);
   }
 
-  /// @dev Validates that a combination is a non-empty, canonical packed list of scheme ids: one or more non-zero
-  /// 4-byte ids followed only by zero padding.
+  /// @dev Validates that a combination is a non-empty packed list of scheme ids in strictly ascending order: one or
+  /// more non-zero 4-byte ids, strictly increasing, followed only by zero padding. Strictly ascending ids reject
+  /// duplicates ({A, A}) and reorderings ({A, B} vs {B, A}) for free.
   function _validateCombination(
     bytes32 combination
   ) internal pure {
-    if (bytes4(combination) == bytes4(0)) {
-      revert InvalidCombination(combination);
-    }
-
+    uint32 previous;
     bool ended;
+
     for (uint256 i; i < MAX_SCHEMES; ++i) {
-      bytes4 proofType = bytes4(combination << (i * SCHEME_ID_BYTES * 8));
-      if (proofType == bytes4(0)) {
+      uint32 proofType = uint32(bytes4(combination << (i * SCHEME_ID_BYTES * 8)));
+      if (proofType == 0) {
         ended = true;
-      } else if (ended) {
+      } else if (ended || proofType <= previous) {
         revert InvalidCombination(combination);
+      } else {
+        previous = proofType;
       }
     }
+
+    // A combination must contain at least one scheme.
+    if (previous == 0) {
+      revert InvalidCombination(combination);
+    }
+  }
+
+  /// @dev Returns true if the proof type appears in any allowed combination.
+  function _isProofTypeInUse(
+    bytes4 proofType
+  ) internal view returns (bool) {
+    bytes32[] memory combinations = s_allowedCombinations.values();
+
+    for (uint256 i; i < combinations.length; ++i) {
+      for (uint256 j; j < MAX_SCHEMES; ++j) {
+        bytes4 id = bytes4(combinations[i] << (j * SCHEME_ID_BYTES * 8));
+        if (id == bytes4(0)) break;
+        if (id == proofType) return true;
+      }
+    }
+
+    return false;
   }
 
   // ================================================================

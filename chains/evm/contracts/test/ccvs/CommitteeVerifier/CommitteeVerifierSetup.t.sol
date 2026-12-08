@@ -26,8 +26,18 @@ contract CommitteeVerifierSetup is BaseVerifierSetup {
   function setUp() public virtual override {
     super.setUp();
 
+    // Allow the single-scheme combination of the ECDSA proof type and make it the preferred combination at deploy.
+    s_combination = bytes32(VERSION_TAG_V2_0_0);
+    bytes32[] memory allowedCombinations = new bytes32[](1);
+    allowedCombinations[0] = s_combination;
+
     s_committeeVerifier = new CommitteeVerifier(
-      _createBasicDynamicConfigArgs(), s_storageLocations, address(s_mockRMNRemote), VERSION_TAG_V2_0_0
+      _createBasicDynamicConfigArgs(),
+      s_storageLocations,
+      address(s_mockRMNRemote),
+      VERSION_TAG_V2_0_0,
+      allowedCombinations,
+      s_combination
     );
     s_versionTag = s_committeeVerifier.versionTag();
 
@@ -39,14 +49,6 @@ contract CommitteeVerifierSetup is BaseVerifierSetup {
       proofType: VERSION_TAG_V2_0_0, module: IVerifierModule(address(s_ecdsaModule))
     });
     s_committeeVerifier.applyVerifierModuleUpdates(moduleArgs);
-
-    // Allow the single-scheme combination of the ECDSA proof type and make it the preferred combination.
-    s_combination = bytes32(VERSION_TAG_V2_0_0);
-    CommitteeVerifier.VerifierCombinationArgs[] memory combinationArgs =
-      new CommitteeVerifier.VerifierCombinationArgs[](1);
-    combinationArgs[0] = CommitteeVerifier.VerifierCombinationArgs({combination: s_combination, allowed: true});
-    s_committeeVerifier.applyVerifierCombinationUpdates(combinationArgs);
-    s_committeeVerifier.setPreferredCombination(s_combination);
 
     ECDSASignatureModule.SignatureConfig[] memory updates = new ECDSASignatureModule.SignatureConfig[](1);
     updates[0].sourceChainSelector = SOURCE_CHAIN_SELECTOR;
