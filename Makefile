@@ -81,7 +81,7 @@ install-protoc:
 	go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.31
 
 install-golangcilint:
-	go install github.com/golangci/golangci-lint/cmd/golangci-lint@v1.64.5
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
 install-safebigint:
 	go install github.com/winder/safebigint/cmd/safebigint@latest
@@ -94,7 +94,7 @@ ensure_go_version:
 	@go version | grep -q 'go1.26' || (echo "Please use go1.26" && exit 1)
 
 ensure_golangcilint:
-	@golangci-lint --version | grep -q '1.64.5' || (echo "Please use golangci-lint 1.64.5, make install-golangcilint" && exit 1)
+	@golangci-lint --version | grep -q '2.15.0' || (echo "Please use golangci-lint 2.15.0, make install-golangcilint" && exit 1)
 
 ensure_protoc_28_0:
 	@$(PROTOC_BIN) --version | grep -q 'libprotoc 28.0' || (echo "Please use protoc 28.0, (make install-protoc)" && exit 1)
