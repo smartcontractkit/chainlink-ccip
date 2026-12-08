@@ -30,88 +30,130 @@ contract CommitteeVerifier_applyVerifierModuleUpdates is CommitteeVerifierSetup 
     s_committeeVerifier.applyVerifierModuleUpdates(args);
   }
 
-  function test_getAllVerifierModules_ReturnsRegisteredModulesAndPreferred() public view {
+  function _setCombination(
+    bytes32 combination,
+    bool allowed
+  ) internal {
+    CommitteeVerifier.VerifierCombinationArgs[] memory args = new CommitteeVerifier.VerifierCombinationArgs[](1);
+    args[0] = CommitteeVerifier.VerifierCombinationArgs({combination: combination, allowed: allowed});
+    s_committeeVerifier.applyVerifierCombinationUpdates(args);
+  }
+
+  /// @dev Packs scheme ids in order into a combination, left-aligned.
+  function _pack(
+    bytes4[] memory schemes
+  ) internal pure returns (bytes32 combination) {
+    for (uint256 i; i < schemes.length; ++i) {
+      combination |= bytes32(schemes[i]) >> (i * 32);
+    }
+  }
+
+  // Registry
+
+  function test_getAllVerifierModules_ReturnsModules() public view {
     assertEq(s_committeeVerifier.getVerifierModule(VERSION_TAG_V2_0_0), address(s_ecdsaModule));
 
-    (CommitteeVerifier.VerifierModuleArgs[] memory modules, bytes4 preferredProofType) =
-      s_committeeVerifier.getAllVerifierModules();
+    CommitteeVerifier.VerifierModuleArgs[] memory modules = s_committeeVerifier.getAllVerifierModules();
 
     assertEq(modules.length, 1);
     assertEq(modules[0].proofType, VERSION_TAG_V2_0_0);
-    assertEq(address(modules[0].module), address(s_ecdsaModule));
-    assertEq(preferredProofType, VERSION_TAG_V2_0_0);
   }
 
-  function test_applyVerifierModuleUpdates_AddsModule() public {
+  function test_getAllowedCombinations_ReturnsCombinationsAndPreferred() public view {
+    (bytes32[] memory combinations, bytes32 preferredCombination) = s_committeeVerifier.getAllowedCombinations();
+
+    assertEq(combinations.length, 1);
+    assertEq(combinations[0], s_combination);
+    assertEq(preferredCombination, s_combination);
+  }
+
+  function test_applyVerifierModuleUpdates_AddsAndRemovesModule() public {
     MockVerifierModule mock = _registerMockModule(MOCK_PROOF_TYPE);
 
     assertEq(s_committeeVerifier.getVerifierModule(MOCK_PROOF_TYPE), address(mock));
-
-    (CommitteeVerifier.VerifierModuleArgs[] memory modules,) = s_committeeVerifier.getAllVerifierModules();
+    CommitteeVerifier.VerifierModuleArgs[] memory modules = s_committeeVerifier.getAllVerifierModules();
     assertEq(modules.length, 2);
-  }
-
-  function test_applyVerifierModuleUpdates_RemovesNonPreferredModule() public {
-    _registerMockModule(MOCK_PROOF_TYPE);
 
     _removeModule(MOCK_PROOF_TYPE);
 
     assertEq(s_committeeVerifier.getVerifierModule(MOCK_PROOF_TYPE), address(0));
-
-    (CommitteeVerifier.VerifierModuleArgs[] memory modules,) = s_committeeVerifier.getAllVerifierModules();
+    modules = s_committeeVerifier.getAllVerifierModules();
     assertEq(modules.length, 1);
   }
 
-  function test_verifyMessage_RoutesToRegisteredModule() public {
+  // Combinations
+
+  function test_applyVerifierCombinationUpdates_AddsAndRemoves() public {
+    bytes4[] memory schemes = new bytes4[](1);
+    schemes[0] = MOCK_PROOF_TYPE;
+    bytes32 combination = _pack(schemes);
+
+    _setCombination(combination, true);
+    assertTrue(s_committeeVerifier.isCombinationAllowed(combination));
+    (bytes32[] memory combinations,) = s_committeeVerifier.getAllowedCombinations();
+    assertEq(combinations.length, 2);
+
+    _setCombination(combination, false);
+    assertFalse(s_committeeVerifier.isCombinationAllowed(combination));
+    (combinations,) = s_committeeVerifier.getAllowedCombinations();
+    assertEq(combinations.length, 1);
+  }
+
+  function test_applyVerifierCombinationUpdates_AddsMultiSchemeCombination() public {
+    bytes4[] memory schemes = new bytes4[](2);
+    schemes[0] = VERSION_TAG_V2_0_0;
+    schemes[1] = MOCK_PROOF_TYPE;
+    bytes32 combination = _pack(schemes);
+
+    _setCombination(combination, true);
+
+    assertTrue(s_committeeVerifier.isCombinationAllowed(combination));
+  }
+
+  function test_setPreferredCombination_UpdatesAndEmits() public {
+    bytes4[] memory schemes = new bytes4[](1);
+    schemes[0] = MOCK_PROOF_TYPE;
+    bytes32 combination = _pack(schemes);
+    _setCombination(combination, true);
+
+    vm.expectEmit();
+    emit CommitteeVerifier.PreferredCombinationSet(combination);
+    s_committeeVerifier.setPreferredCombination(combination);
+
+    (, bytes32 preferredCombination) = s_committeeVerifier.getAllowedCombinations();
+    assertEq(preferredCombination, combination);
+  }
+
+  // Multi-protocol routing
+
+  function test_verifyMessage_RoutesAcrossSchemesInOrder() public {
     _registerMockModule(MOCK_PROOF_TYPE);
+
+    bytes4[] memory schemes = new bytes4[](2);
+    schemes[0] = VERSION_TAG_V2_0_0;
+    schemes[1] = MOCK_PROOF_TYPE;
+    bytes32 combination = _pack(schemes);
+    _setCombination(combination, true);
 
     (MessageV1Codec.MessageV1 memory message,) = _generateBasicMessageV1();
     bytes32 messageHash = _generateMessageHash(message);
-    bytes memory verifierResults = abi.encodePacked(MOCK_PROOF_TYPE, hex"deadbeef");
 
+    // ECDSA segment: a valid single signature.
+    (bytes32 r, bytes32 s) = _signWithV27(PRIVATE_KEY_0, keccak256(bytes.concat(s_versionTag, messageHash)));
+    bytes memory ecdsaSegment = abi.encodePacked(uint16(64), r, s);
+    // Mock segment: arbitrary bytes; the mock reverts with the args it received.
+    bytes memory mockSegment = hex"deadbeef";
+
+    bytes memory verifierResults =
+      abi.encodePacked(combination, uint16(ecdsaSegment.length), ecdsaSegment, uint16(mockSegment.length), mockSegment);
+
+    // The ECDSA segment is verified first, then the mock module receives only its own segment.
     vm.expectRevert(
       abi.encodeWithSelector(
-        MockVerifierModule.MockModuleCalled.selector, message.sourceChainSelector, messageHash, verifierResults
+        MockVerifierModule.MockModuleCalled.selector, message.sourceChainSelector, messageHash, mockSegment
       )
     );
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
-  }
-
-  function test_verifyMessage_RevertWhen_UnknownProofType() public {
-    (MessageV1Codec.MessageV1 memory message,) = _generateBasicMessageV1();
-    bytes32 messageHash = _generateMessageHash(message);
-
-    // An unregistered proof type is rejected; there is no backwards-compatibility fallback.
-    bytes memory verifierResults = abi.encodePacked(UNKNOWN_PROOF_TYPE, uint16(0));
-
-    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.UnsupportedProofType.selector, UNKNOWN_PROOF_TYPE));
-    s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
-  }
-
-  function test_verifyMessage_RemovedModuleBecomesUnsupported() public {
-    // Move the preferred type off the default module so it can be removed.
-    _registerMockModule(MOCK_PROOF_TYPE);
-    s_committeeVerifier.setPreferredProofType(MOCK_PROOF_TYPE);
-    _removeModule(VERSION_TAG_V2_0_0);
-
-    (MessageV1Codec.MessageV1 memory message,) = _generateBasicMessageV1();
-    bytes32 messageHash = _generateMessageHash(message);
-
-    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.UnsupportedProofType.selector, VERSION_TAG_V2_0_0));
-    s_committeeVerifier.verifyMessage(message, messageHash, abi.encodePacked(VERSION_TAG_V2_0_0, uint16(0)));
-  }
-
-  // Preferred proof type
-
-  function test_setPreferredProofType_UpdatesAndEmits() public {
-    _registerMockModule(MOCK_PROOF_TYPE);
-
-    vm.expectEmit();
-    emit CommitteeVerifier.PreferredProofTypeSet(MOCK_PROOF_TYPE);
-    s_committeeVerifier.setPreferredProofType(MOCK_PROOF_TYPE);
-
-    (, bytes4 preferredProofType) = s_committeeVerifier.getAllVerifierModules();
-    assertEq(preferredProofType, MOCK_PROOF_TYPE);
   }
 
   // Reverts
@@ -134,22 +176,48 @@ contract CommitteeVerifier_applyVerifierModuleUpdates is CommitteeVerifierSetup 
     s_committeeVerifier.applyVerifierModuleUpdates(args);
   }
 
-  function test_applyVerifierModuleUpdates_RevertWhen_RemovingPreferredProofType() public {
-    vm.expectRevert(
-      abi.encodeWithSelector(CommitteeVerifier.CannotRemovePreferredProofType.selector, VERSION_TAG_V2_0_0)
-    );
-    _removeModule(VERSION_TAG_V2_0_0);
-  }
+  function test_applyVerifierCombinationUpdates_RevertWhen_NotOwner() public {
+    bytes4[] memory schemes = new bytes4[](1);
+    schemes[0] = MOCK_PROOF_TYPE;
+    bytes32 combination = _pack(schemes);
 
-  function test_setPreferredProofType_RevertWhen_NotOwner() public {
+    CommitteeVerifier.VerifierCombinationArgs[] memory args = new CommitteeVerifier.VerifierCombinationArgs[](1);
+    args[0] = CommitteeVerifier.VerifierCombinationArgs({combination: combination, allowed: true});
+
     vm.stopPrank();
     vm.prank(makeAddr("notOwner"));
     vm.expectRevert(abi.encodeWithSelector(Ownable2Step.OnlyCallableByOwner.selector));
-    s_committeeVerifier.setPreferredProofType(VERSION_TAG_V2_0_0);
+    s_committeeVerifier.applyVerifierCombinationUpdates(args);
   }
 
-  function test_setPreferredProofType_RevertWhen_Unregistered() public {
-    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.UnsupportedProofType.selector, UNKNOWN_PROOF_TYPE));
-    s_committeeVerifier.setPreferredProofType(UNKNOWN_PROOF_TYPE);
+  function test_applyVerifierCombinationUpdates_RevertWhen_EmptyCombination() public {
+    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.InvalidCombination.selector, bytes32(0)));
+    _setCombination(bytes32(0), true);
+  }
+
+  function test_applyVerifierCombinationUpdates_RevertWhen_NonCanonical() public {
+    // scheme, then zero, then scheme: not a canonical packed list.
+    bytes4[] memory schemes = new bytes4[](3);
+    schemes[0] = VERSION_TAG_V2_0_0;
+    schemes[1] = bytes4(0);
+    schemes[2] = MOCK_PROOF_TYPE;
+    bytes32 combination = _pack(schemes);
+
+    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.InvalidCombination.selector, combination));
+    _setCombination(combination, true);
+  }
+
+  function test_applyVerifierCombinationUpdates_RevertWhen_RemovingPreferred() public {
+    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.CannotRemovePreferredCombination.selector, s_combination));
+    _setCombination(s_combination, false);
+  }
+
+  function test_setPreferredCombination_RevertWhen_NotAllowed() public {
+    bytes4[] memory schemes = new bytes4[](1);
+    schemes[0] = UNKNOWN_PROOF_TYPE;
+    bytes32 combination = _pack(schemes);
+
+    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.CombinationNotAllowed.selector, combination));
+    s_committeeVerifier.setPreferredCombination(combination);
   }
 }

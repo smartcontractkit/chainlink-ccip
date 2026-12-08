@@ -14,6 +14,8 @@ contract CommitteeVerifierSetup is BaseVerifierSetup {
   CommitteeVerifier internal s_committeeVerifier;
   ECDSASignatureModule internal s_ecdsaModule;
   bytes4 internal s_versionTag;
+  /// @dev The single-scheme combination of the ECDSA module's proof type.
+  bytes32 internal s_combination;
 
   bytes4 internal constant VERSION_TAG_V2_0_0 = bytes4(keccak256("CommitteeVerifier 2.0.0"));
 
@@ -37,6 +39,14 @@ contract CommitteeVerifierSetup is BaseVerifierSetup {
       proofType: VERSION_TAG_V2_0_0, module: IVerifierModule(address(s_ecdsaModule))
     });
     s_committeeVerifier.applyVerifierModuleUpdates(moduleArgs);
+
+    // Allow the single-scheme combination of the ECDSA proof type and make it the preferred combination.
+    s_combination = bytes32(VERSION_TAG_V2_0_0);
+    CommitteeVerifier.VerifierCombinationArgs[] memory combinationArgs =
+      new CommitteeVerifier.VerifierCombinationArgs[](1);
+    combinationArgs[0] = CommitteeVerifier.VerifierCombinationArgs({combination: s_combination, allowed: true});
+    s_committeeVerifier.applyVerifierCombinationUpdates(combinationArgs);
+    s_committeeVerifier.setPreferredCombination(s_combination);
 
     ECDSASignatureModule.SignatureConfig[] memory updates = new ECDSASignatureModule.SignatureConfig[](1);
     updates[0].sourceChainSelector = SOURCE_CHAIN_SELECTOR;

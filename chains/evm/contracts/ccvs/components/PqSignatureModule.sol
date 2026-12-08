@@ -19,13 +19,13 @@ import {EnumerableSet} from "@openzeppelin/contracts@5.3.0/utils/structs/Enumera
 /// key) and signs the same message digest on its own; signers never communicate or share state. The only shared input
 /// is the message digest, which is public. A proof simply carries one self-contained signature per participating
 /// signer, tagged with the signer's index, so no ordering or coordination between signers is required.
-/// @dev Proof structure expected in `verifierResults`:
-///      `[proofType (4 bytes)][count (2 bytes)][signature_0]...[signature_{count-1}]`
+/// @dev Proof structure expected in the segment the verifier forwards:
+///      `[count (2 bytes)][signature_0]...[signature_{count-1}]`
 ///      where each `signature` is
 ///      `[signerIndex (1 byte)][leafIndex (4 bytes)][wotsSignature (LEN * 32 bytes)][authPath (treeHeight * 32 bytes)]`.
-///      The leading `proofType` doubles as the proof-type signal used by the hosting verifier to route here, and is
-///      bound into the signed digest for domain separation, so a signature cannot be replayed under a different
-///      proof type.
+///      The hosting verifier forwards only this segment; the scheme/proof-type signal is part of the verifier's
+///      combination, and this module's configured proof type is bound into the signed digest for domain separation,
+///      so a signature cannot be replayed under a different proof type.
 /// @dev Simplifications vs. standardized schemes: no WOTS+ key bitmasks/randomization, fixed Winternitz parameter
 /// (w = 16). A production design would use the full WOTS+ construction and a larger tree height.
 contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
@@ -43,8 +43,7 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
   uint256 internal constant LEN = LEN1 + LEN2;
   /// @dev Length of a single Winternitz signature.
   uint256 internal constant WOTS_SIGNATURE_BYTES = LEN * N;
-  /// @dev Length of the proof-type, count, signer-index and leaf-index fields.
-  uint256 internal constant PROOF_TYPE_BYTES = 4;
+  /// @dev Length of the count, signer-index and leaf-index fields.
   uint256 internal constant COUNT_BYTES = 2;
   uint256 internal constant SIGNER_INDEX_BYTES = 1;
   uint256 internal constant LEAF_INDEX_BYTES = 4;
@@ -52,7 +51,6 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
   uint256 internal constant MAX_SIGNERS = 256;
 
   error InvalidTreeHeight();
-  error InvalidProofType(bytes4 proofType);
   error InvalidSignerConfig();
   error SourceNotConfigured(uint64 sourceChainSelector);
   error InvalidVerifierResults();
@@ -117,47 +115,45 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
       revert SourceNotConfigured(sourceChainSelector);
     }
 
-    uint256 headerBytes = PROOF_TYPE_BYTES + COUNT_BYTES;
-    if (verifierResults.length < headerBytes) {
+    if (verifierResults.length < COUNT_BYTES) {
       revert InvalidVerifierResults();
     }
 
-    bytes4 proofType = bytes4(verifierResults[:PROOF_TYPE_BYTES]);
-    if (proofType != i_proofType) {
-      revert InvalidProofType(proofType);
-    }
-
-    uint256 count = uint16(bytes2(verifierResults[PROOF_TYPE_BYTES:headerBytes]));
+    uint256 count = uint16(bytes2(verifierResults[:COUNT_BYTES]));
 
     if (count < threshold) {
       revert WrongNumberOfSignatures();
     }
 
-    uint256 signatureBytes = i_signatureBytes;
-    if (verifierResults.length < headerBytes + count * signatureBytes) {
+    if (verifierResults.length < COUNT_BYTES + count * i_signatureBytes) {
       revert InvalidVerifierResults();
     }
 
-    // The proof type is bound into the digest for domain separation.
-    bytes32 digest = keccak256(bytes.concat(proofType, messageHash));
+    _verifySignatures(
+      sourceChainSelector,
+      cfg,
+      count,
+      // The proof type is bound into the digest for domain separation.
+      keccak256(bytes.concat(i_proofType, messageHash)),
+      verifierResults
+    );
+  }
 
+  /// @dev Verifies each signer's self-contained signature block against its Merkle root.
+  function _verifySignatures(
+    uint64 sourceChainSelector,
+    SignerConfig storage cfg,
+    uint256 count,
+    bytes32 digest,
+    bytes calldata verifierResults
+  ) internal view {
     uint256 rootsLength = cfg.roots.length;
     // Bitmap of signer indices already seen, to reject duplicate signatures.
     uint256 seen;
-    uint256 offset = headerBytes;
+    uint256 offset = COUNT_BYTES;
 
     for (uint256 i; i < count; ++i) {
       uint8 signerIndex = uint8(verifierResults[offset]);
-      uint32 leafIndex =
-        uint32(bytes4(verifierResults[offset + SIGNER_INDEX_BYTES:offset + SIGNER_INDEX_BYTES + LEAF_INDEX_BYTES]));
-
-      bytes calldata wotsSignature = verifierResults[
-        offset + SIGNER_INDEX_BYTES
-          + LEAF_INDEX_BYTES:offset + SIGNER_INDEX_BYTES + LEAF_INDEX_BYTES + WOTS_SIGNATURE_BYTES
-      ];
-      bytes calldata authPath =
-        verifierResults[offset + SIGNER_INDEX_BYTES + LEAF_INDEX_BYTES + WOTS_SIGNATURE_BYTES:offset + signatureBytes];
-
       if (signerIndex >= rootsLength) {
         revert InvalidSigner(signerIndex);
       }
@@ -168,12 +164,33 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
       }
       seen |= bit;
 
-      bytes32 leaf = _computeLeaf(leafIndex, digest, wotsSignature);
-      if (_computeRoot(leaf, leafIndex, authPath) != cfg.roots[signerIndex]) {
-        revert InvalidProof();
-      }
+      _verifySignature(sourceChainSelector, signerIndex, offset, digest, verifierResults);
 
-      offset += signatureBytes;
+      offset += i_signatureBytes;
+    }
+  }
+
+  /// @dev Verifies one signer's signature block (located at `offset`) against the signer's Merkle root.
+  function _verifySignature(
+    uint64 sourceChainSelector,
+    uint256 signerIndex,
+    uint256 offset,
+    bytes32 digest,
+    bytes calldata verifierResults
+  ) internal view {
+    uint32 leafIndex =
+      uint32(bytes4(verifierResults[offset + SIGNER_INDEX_BYTES:offset + SIGNER_INDEX_BYTES + LEAF_INDEX_BYTES]));
+
+    bytes calldata wotsSignature = verifierResults[
+      offset + SIGNER_INDEX_BYTES
+        + LEAF_INDEX_BYTES:offset + SIGNER_INDEX_BYTES + LEAF_INDEX_BYTES + WOTS_SIGNATURE_BYTES
+    ];
+    bytes calldata authPath =
+      verifierResults[offset + SIGNER_INDEX_BYTES + LEAF_INDEX_BYTES + WOTS_SIGNATURE_BYTES:offset + i_signatureBytes];
+
+    bytes32 leaf = _computeLeaf(leafIndex, digest, wotsSignature);
+    if (_computeRoot(leaf, leafIndex, authPath) != s_signerConfigs[sourceChainSelector].roots[signerIndex]) {
+      revert InvalidProof();
     }
   }
 
