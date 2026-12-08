@@ -3,7 +3,8 @@ pragma solidity ^0.8.24;
 
 import {CommitteeVerifier} from "../../../ccvs/CommitteeVerifier.sol";
 import {BaseVerifier} from "../../../ccvs/components/BaseVerifier.sol";
-import {SignatureQuorumValidator} from "../../../ccvs/components/SignatureQuorumValidator.sol";
+import {ECDSASignatureModule} from "../../../ccvs/components/ECDSASignatureModule.sol";
+import {IVerifierModule} from "../../../interfaces/IVerifierModule.sol";
 import {FinalityCodec} from "../../../libraries/FinalityCodec.sol";
 import {MessageV1Codec} from "../../../libraries/MessageV1Codec.sol";
 
@@ -11,7 +12,10 @@ import {BaseVerifierSetup} from "../components/BaseVerifier/BaseVerifierSetup.t.
 
 contract CommitteeVerifierSetup is BaseVerifierSetup {
   CommitteeVerifier internal s_committeeVerifier;
+  ECDSASignatureModule internal s_ecdsaModule;
   bytes4 internal s_versionTag;
+  /// @dev The single-scheme combination of the ECDSA module's proof type.
+  bytes32 internal s_combination;
 
   bytes4 internal constant VERSION_TAG_V2_0_0 = bytes4(keccak256("CommitteeVerifier 2.0.0"));
 
@@ -22,18 +26,37 @@ contract CommitteeVerifierSetup is BaseVerifierSetup {
   function setUp() public virtual override {
     super.setUp();
 
+    // Allow the single-scheme combination of the ECDSA proof type and make it the preferred combination at deploy.
+    s_combination = bytes32(VERSION_TAG_V2_0_0);
+    bytes32[] memory allowedCombinations = new bytes32[](1);
+    allowedCombinations[0] = s_combination;
+
     s_committeeVerifier = new CommitteeVerifier(
-      _createBasicDynamicConfigArgs(), s_storageLocations, address(s_mockRMNRemote), VERSION_TAG_V2_0_0
+      _createBasicDynamicConfigArgs(),
+      s_storageLocations,
+      address(s_mockRMNRemote),
+      VERSION_TAG_V2_0_0,
+      allowedCombinations,
+      s_combination
     );
     s_versionTag = s_committeeVerifier.versionTag();
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = new SignatureQuorumValidator.SignatureConfig[](1);
+    // Deploy the ECDSA signature-quorum proof module and register it under the verifier's version tag.
+    s_ecdsaModule = new ECDSASignatureModule(VERSION_TAG_V2_0_0);
+
+    CommitteeVerifier.VerifierModuleArgs[] memory moduleArgs = new CommitteeVerifier.VerifierModuleArgs[](1);
+    moduleArgs[0] = CommitteeVerifier.VerifierModuleArgs({
+      proofType: VERSION_TAG_V2_0_0, module: IVerifierModule(address(s_ecdsaModule))
+    });
+    s_committeeVerifier.applyVerifierModuleUpdates(moduleArgs);
+
+    ECDSASignatureModule.SignatureConfig[] memory updates = new ECDSASignatureModule.SignatureConfig[](1);
     updates[0].sourceChainSelector = SOURCE_CHAIN_SELECTOR;
     updates[0].signers = new address[](1);
     updates[0].signers[0] = vm.addr(PRIVATE_KEY_0);
     updates[0].threshold = 1;
 
-    s_committeeVerifier.applySignatureConfigs(new uint64[](0), updates);
+    s_ecdsaModule.applySignatureConfigs(new uint64[](0), updates);
 
     BaseVerifier.RemoteChainConfigArgs[] memory remoteChainConfigs = new BaseVerifier.RemoteChainConfigArgs[](1);
     remoteChainConfigs[0] = BaseVerifier.RemoteChainConfigArgs({
@@ -111,7 +134,7 @@ contract CommitteeVerifierSetup is BaseVerifierSetup {
     );
   }
 
-  /// @notice Helper to create a signature with v=27 (required by SignatureQuorumValidator).
+  /// @notice Helper to create a signature with v=27 (required by ECDSASignatureModule).
   /// @param privateKey The private key to sign with.
   /// @param hash The hash to sign.
   /// @return r The r component of the signature.
@@ -122,7 +145,7 @@ contract CommitteeVerifierSetup is BaseVerifierSetup {
   ) internal pure returns (bytes32 r, bytes32 s) {
     (uint8 v, bytes32 _r, bytes32 _s) = vm.sign(privateKey, hash);
 
-    // SignatureQuorumValidator only supports sigs with v=27, so adjust if necessary.
+    // ECDSASignatureModule only supports sigs with v=27, so adjust if necessary.
     // Any valid ECDSA sig (r, s, v) can be "flipped" into (r, s*, v*) without knowing the private key.
     // https://github.com/kadenzipfel/smart-contract-vulnerabilities/blob/master/vulnerabilities/signature-malleability.md
     if (v == 28) {

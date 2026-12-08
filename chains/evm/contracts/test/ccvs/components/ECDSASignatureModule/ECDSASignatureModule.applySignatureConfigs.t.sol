@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.24;
 
-import {SignatureQuorumValidator} from "../../../../ccvs/components/SignatureQuorumValidator.sol";
+import {ECDSASignatureModule} from "../../../../ccvs/components/ECDSASignatureModule.sol";
 import {SignatureValidatorSetup} from "./SignatureValidatorSetup.t.sol";
 import {Ownable2Step} from "@chainlink/contracts/src/v0.8/shared/access/Ownable2Step.sol";
 
-contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSetup {
+contract ECDSASignatureModule_applySignatureConfigs is SignatureValidatorSetup {
   function test_applySignatureConfigs() public {
     address[] memory newSigners = new address[](3);
     newSigners[0] = makeAddr("signer1");
@@ -15,10 +15,9 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     uint64 sourceChainSelector = 1;
 
     vm.expectEmit();
-    emit SignatureQuorumValidator.SignatureConfigSet(sourceChainSelector, newSigners, newThreshold);
+    emit ECDSASignatureModule.SignatureConfigSet(sourceChainSelector, newSigners, newThreshold);
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates =
-      _createUpdate(sourceChainSelector, newSigners, newThreshold);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(sourceChainSelector, newSigners, newThreshold);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     (address[] memory actualSigners, uint8 actualThreshold) =
@@ -47,14 +46,14 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     uint8 newThreshold1 = 1;
 
     vm.expectEmit();
-    emit SignatureQuorumValidator.SignatureConfigSet(sourceChainSelector0, newSignersSource0, newThreshold0);
+    emit ECDSASignatureModule.SignatureConfigSet(sourceChainSelector0, newSignersSource0, newThreshold0);
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates =
+    ECDSASignatureModule.SignatureConfig[] memory updates =
       _createUpdate(sourceChainSelector0, newSignersSource0, newThreshold0);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     vm.expectEmit();
-    emit SignatureQuorumValidator.SignatureConfigSet(sourceChainSelector1, newSignersSource1, newThreshold1);
+    emit ECDSASignatureModule.SignatureConfigSet(sourceChainSelector1, newSignersSource1, newThreshold1);
 
     updates = _createUpdate(sourceChainSelector1, newSignersSource1, newThreshold1);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
@@ -95,7 +94,7 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     address[] memory initialSigners = new address[](2);
     initialSigners[0] = makeAddr("initial1");
     initialSigners[1] = makeAddr("initial2");
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(sourceChainSelector, initialSigners, 1);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(sourceChainSelector, initialSigners, 1);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     // Update with new config.
@@ -106,7 +105,7 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     uint8 newThreshold = 2;
 
     vm.expectEmit();
-    emit SignatureQuorumValidator.SignatureConfigSet(sourceChainSelector, newSigners, newThreshold);
+    emit ECDSASignatureModule.SignatureConfigSet(sourceChainSelector, newSigners, newThreshold);
 
     updates = _createUpdate(sourceChainSelector, newSigners, newThreshold);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
@@ -129,7 +128,7 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     uint8 threshold = 1;
     uint64 sourceChainSelector = 1;
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(1, signers, threshold);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(1, signers, threshold);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     (address[] memory actualSigners, uint8 actualThreshold) =
@@ -146,23 +145,23 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     // Pre-configure the selector so the removal emits and clears state first.
     address[] memory initialSigners = new address[](1);
     initialSigners[0] = makeAddr("selector555-initial");
-    SignatureQuorumValidator.SignatureConfig[] memory initialUpdate = _createUpdate(selector, initialSigners, 1);
+    ECDSASignatureModule.SignatureConfig[] memory initialUpdate = _createUpdate(selector, initialSigners, 1);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), initialUpdate);
 
     address[] memory newSigners = new address[](2);
     newSigners[0] = makeAddr("selector555-signer1");
     newSigners[1] = makeAddr("selector555-signer2");
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(selector, newSigners, 2);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(selector, newSigners, 2);
 
     uint64[] memory removals = new uint64[](1);
     removals[0] = selector;
 
     vm.expectEmit();
-    emit SignatureQuorumValidator.SignatureConfigSet(selector, new address[](0), 0);
+    emit ECDSASignatureModule.SignatureConfigSet(selector, new address[](0), 0);
 
     vm.expectEmit();
-    emit SignatureQuorumValidator.SignatureConfigSet(selector, newSigners, 2);
+    emit ECDSASignatureModule.SignatureConfigSet(selector, newSigners, 2);
 
     s_sigQuorumVerifier.applySignatureConfigs(removals, updates);
 
@@ -179,17 +178,17 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
       s_sigQuorumVerifier.getSignatureConfig(SOURCE_CHAIN_SELECTOR);
 
     // Pure noop: no updates and no removals.
-    s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), new SignatureQuorumValidator.SignatureConfig[](0));
+    s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), new ECDSASignatureModule.SignatureConfig[](0));
 
     // Updating with the exact same config should also be a noop.
-    SignatureQuorumValidator.SignatureConfig[] memory identicalUpdate =
+    ECDSASignatureModule.SignatureConfig[] memory identicalUpdate =
       _createUpdate(SOURCE_CHAIN_SELECTOR, beforeSigners, beforeThreshold);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), identicalUpdate);
 
     // Removing a selector that was never configured should be a noop.
     uint64[] memory nonexistentRemoval = new uint64[](1);
     nonexistentRemoval[0] = 999_999;
-    s_sigQuorumVerifier.applySignatureConfigs(nonexistentRemoval, new SignatureQuorumValidator.SignatureConfig[](0));
+    s_sigQuorumVerifier.applySignatureConfigs(nonexistentRemoval, new ECDSASignatureModule.SignatureConfig[](0));
 
     (address[] memory afterSigners, uint8 afterThreshold) =
       s_sigQuorumVerifier.getSignatureConfig(SOURCE_CHAIN_SELECTOR);
@@ -206,9 +205,9 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     removals[0] = SOURCE_CHAIN_SELECTOR;
 
     vm.expectEmit();
-    emit SignatureQuorumValidator.SignatureConfigSet(SOURCE_CHAIN_SELECTOR, new address[](0), 0);
+    emit ECDSASignatureModule.SignatureConfigSet(SOURCE_CHAIN_SELECTOR, new address[](0), 0);
 
-    s_sigQuorumVerifier.applySignatureConfigs(removals, new SignatureQuorumValidator.SignatureConfig[](0));
+    s_sigQuorumVerifier.applySignatureConfigs(removals, new ECDSASignatureModule.SignatureConfig[](0));
 
     (address[] memory signers, uint8 threshold) = s_sigQuorumVerifier.getSignatureConfig(SOURCE_CHAIN_SELECTOR);
     assertEq(signers.length, 0);
@@ -228,11 +227,9 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     signersB[0] = makeAddr("selectorB-1");
     signersB[1] = makeAddr("selectorB-2");
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = new SignatureQuorumValidator.SignatureConfig[](2);
-    updates[0] =
-      SignatureQuorumValidator.SignatureConfig({sourceChainSelector: selectorA, signers: signersA, threshold: 3});
-    updates[1] =
-      SignatureQuorumValidator.SignatureConfig({sourceChainSelector: selectorB, signers: signersB, threshold: 1});
+    ECDSASignatureModule.SignatureConfig[] memory updates = new ECDSASignatureModule.SignatureConfig[](2);
+    updates[0] = ECDSASignatureModule.SignatureConfig({sourceChainSelector: selectorA, signers: signersA, threshold: 3});
+    updates[1] = ECDSASignatureModule.SignatureConfig({sourceChainSelector: selectorB, signers: signersB, threshold: 1});
 
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
@@ -258,15 +255,13 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     address[] memory signersC = new address[](1);
     signersC[0] = makeAddr("selectorC-1");
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = new SignatureQuorumValidator.SignatureConfig[](2);
-    updates[0] =
-      SignatureQuorumValidator.SignatureConfig({sourceChainSelector: selectorB, signers: signersB, threshold: 2});
-    updates[1] =
-      SignatureQuorumValidator.SignatureConfig({sourceChainSelector: selectorC, signers: signersC, threshold: 1});
+    ECDSASignatureModule.SignatureConfig[] memory updates = new ECDSASignatureModule.SignatureConfig[](2);
+    updates[0] = ECDSASignatureModule.SignatureConfig({sourceChainSelector: selectorB, signers: signersB, threshold: 2});
+    updates[1] = ECDSASignatureModule.SignatureConfig({sourceChainSelector: selectorC, signers: signersC, threshold: 1});
 
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
-    SignatureQuorumValidator.SignatureConfig[] memory configs = s_sigQuorumVerifier.getAllSignatureConfigs();
+    ECDSASignatureModule.SignatureConfig[] memory configs = s_sigQuorumVerifier.getAllSignatureConfigs();
 
     assertEq(configs.length, 3);
 
@@ -284,11 +279,11 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     secondSigners[0] = makeAddr("second1");
     secondSigners[1] = makeAddr("second2");
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = new SignatureQuorumValidator.SignatureConfig[](2);
+    ECDSASignatureModule.SignatureConfig[] memory updates = new ECDSASignatureModule.SignatureConfig[](2);
     updates[0] =
-      SignatureQuorumValidator.SignatureConfig({sourceChainSelector: selector, signers: firstSigners, threshold: 1});
+      ECDSASignatureModule.SignatureConfig({sourceChainSelector: selector, signers: firstSigners, threshold: 1});
     updates[1] =
-      SignatureQuorumValidator.SignatureConfig({sourceChainSelector: selector, signers: secondSigners, threshold: 2});
+      ECDSASignatureModule.SignatureConfig({sourceChainSelector: selector, signers: secondSigners, threshold: 2});
 
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
@@ -302,11 +297,11 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     uint64 selectorB = 8800;
     uint64 selectorC = 9900;
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = new SignatureQuorumValidator.SignatureConfig[](2);
-    updates[0] = SignatureQuorumValidator.SignatureConfig({
+    ECDSASignatureModule.SignatureConfig[] memory updates = new ECDSASignatureModule.SignatureConfig[](2);
+    updates[0] = ECDSASignatureModule.SignatureConfig({
       sourceChainSelector: selectorB, signers: _arrayOf(makeAddr("bSigner")), threshold: 1
     });
-    updates[1] = SignatureQuorumValidator.SignatureConfig({
+    updates[1] = ECDSASignatureModule.SignatureConfig({
       sourceChainSelector: selectorC, signers: _arrayOf(makeAddr("cSigner")), threshold: 1
     });
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
@@ -316,9 +311,9 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     removals[0] = SOURCE_CHAIN_SELECTOR;
     removals[1] = selectorB;
     removals[2] = selectorC;
-    s_sigQuorumVerifier.applySignatureConfigs(removals, new SignatureQuorumValidator.SignatureConfig[](0));
+    s_sigQuorumVerifier.applySignatureConfigs(removals, new ECDSASignatureModule.SignatureConfig[](0));
 
-    SignatureQuorumValidator.SignatureConfig[] memory configs = s_sigQuorumVerifier.getAllSignatureConfigs();
+    ECDSASignatureModule.SignatureConfig[] memory configs = s_sigQuorumVerifier.getAllSignatureConfigs();
 
     assertEq(configs.length, 0);
   }
@@ -326,7 +321,7 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
   // Reverts
 
   function test_applySignatureConfigs_RevertWhen_CallerNotOwner() public {
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(0, new address[](0), 1);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(0, new address[](0), 1);
     vm.startPrank(makeAddr("notOwner"));
 
     vm.expectRevert(Ownable2Step.OnlyCallableByOwner.selector);
@@ -334,20 +329,20 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
   }
 
   function test_applySignatureConfigs_RevertWhen_ThresholdZero() public {
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(0, new address[](0), 0);
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.InvalidSignatureConfig.selector));
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(0, new address[](0), 0);
+    vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.InvalidSignatureConfig.selector));
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
   }
 
   function test_applySignatureConfigs_RevertWhen_ThresholdExceedsSignerCount() public {
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(0, new address[](0), 3);
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.InvalidSignatureConfig.selector));
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(0, new address[](0), 3);
+    vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.InvalidSignatureConfig.selector));
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates); // threshold > signers.length
   }
 
   function test_applySignatureConfigs_RevertWhen_ZeroAddressSigner() public {
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(0, new address[](1), 1);
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.SignerCannotBeZeroAddress.selector));
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(0, new address[](1), 1);
+    vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.SignerCannotBeZeroAddress.selector));
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
   }
 
@@ -358,17 +353,17 @@ contract SignatureQuorumValidator_applySignatureConfigs is SignatureValidatorSet
     signers[1] = duplicateAddress;
     signers[2] = duplicateAddress; // Duplicate.
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(0, signers, 2);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(0, signers, 2);
 
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.InvalidSignatureConfig.selector));
+    vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.InvalidSignatureConfig.selector));
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
   }
 
   function test_applySignatureConfigs_RevertWhen_EmptySignerArray() public {
     address[] memory signers = new address[](0);
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(0, signers, 1);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(0, signers, 1);
 
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.InvalidSignatureConfig.selector));
+    vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.InvalidSignatureConfig.selector));
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
   }
 }

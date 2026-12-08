@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.24;
 
-import {SignatureQuorumValidator} from "../../../../ccvs/components/SignatureQuorumValidator.sol";
+import {ECDSASignatureModule} from "../../../../ccvs/components/ECDSASignatureModule.sol";
 import {SignatureValidatorSetup} from "./SignatureValidatorSetup.t.sol";
 
-contract SignatureQuorumValidator_getAllSignatureConfigs is SignatureValidatorSetup {
+contract ECDSASignatureModule_getAllSignatureConfigs is SignatureValidatorSetup {
   function test_getAllSignatureConfigs_ReturnsDefaultConfiguration() public view {
-    SignatureQuorumValidator.SignatureConfig[] memory configs = s_sigQuorumVerifier.getAllSignatureConfigs();
+    ECDSASignatureModule.SignatureConfig[] memory configs = s_sigQuorumVerifier.getAllSignatureConfigs();
 
     assertEq(configs.length, 1);
 
@@ -29,15 +29,13 @@ contract SignatureQuorumValidator_getAllSignatureConfigs is SignatureValidatorSe
     signersC[1] = makeAddr("selectorC-2");
     signersC[2] = makeAddr("selectorC-3");
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = new SignatureQuorumValidator.SignatureConfig[](2);
-    updates[0] =
-      SignatureQuorumValidator.SignatureConfig({sourceChainSelector: selectorB, signers: signersB, threshold: 2});
-    updates[1] =
-      SignatureQuorumValidator.SignatureConfig({sourceChainSelector: selectorC, signers: signersC, threshold: 3});
+    ECDSASignatureModule.SignatureConfig[] memory updates = new ECDSASignatureModule.SignatureConfig[](2);
+    updates[0] = ECDSASignatureModule.SignatureConfig({sourceChainSelector: selectorB, signers: signersB, threshold: 2});
+    updates[1] = ECDSASignatureModule.SignatureConfig({sourceChainSelector: selectorC, signers: signersC, threshold: 3});
 
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
-    SignatureQuorumValidator.SignatureConfig[] memory configs = s_sigQuorumVerifier.getAllSignatureConfigs();
+    ECDSASignatureModule.SignatureConfig[] memory configs = s_sigQuorumVerifier.getAllSignatureConfigs();
 
     assertEq(configs.length, 3);
 
@@ -54,16 +52,15 @@ contract SignatureQuorumValidator_getAllSignatureConfigs is SignatureValidatorSe
     address[] memory signersB = new address[](1);
     signersB[0] = makeAddr("selectorB");
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = new SignatureQuorumValidator.SignatureConfig[](1);
-    updates[0] =
-      SignatureQuorumValidator.SignatureConfig({sourceChainSelector: selectorB, signers: signersB, threshold: 1});
+    ECDSASignatureModule.SignatureConfig[] memory updates = new ECDSASignatureModule.SignatureConfig[](1);
+    updates[0] = ECDSASignatureModule.SignatureConfig({sourceChainSelector: selectorB, signers: signersB, threshold: 1});
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     uint64[] memory removals = new uint64[](1);
     removals[0] = selectorB;
-    s_sigQuorumVerifier.applySignatureConfigs(removals, new SignatureQuorumValidator.SignatureConfig[](0));
+    s_sigQuorumVerifier.applySignatureConfigs(removals, new ECDSASignatureModule.SignatureConfig[](0));
 
-    SignatureQuorumValidator.SignatureConfig[] memory configs = s_sigQuorumVerifier.getAllSignatureConfigs();
+    ECDSASignatureModule.SignatureConfig[] memory configs = s_sigQuorumVerifier.getAllSignatureConfigs();
 
     bool selectorFound;
     for (uint256 i; i < configs.length; ++i) {
@@ -78,9 +75,9 @@ contract SignatureQuorumValidator_getAllSignatureConfigs is SignatureValidatorSe
   function test_getAllSignatureConfigs_EmptyAfterRemovingEverySelector() public {
     uint64[] memory removals = new uint64[](1);
     removals[0] = SOURCE_CHAIN_SELECTOR;
-    s_sigQuorumVerifier.applySignatureConfigs(removals, new SignatureQuorumValidator.SignatureConfig[](0));
+    s_sigQuorumVerifier.applySignatureConfigs(removals, new ECDSASignatureModule.SignatureConfig[](0));
 
-    SignatureQuorumValidator.SignatureConfig[] memory configs = s_sigQuorumVerifier.getAllSignatureConfigs();
+    ECDSASignatureModule.SignatureConfig[] memory configs = s_sigQuorumVerifier.getAllSignatureConfigs();
 
     assertEq(configs.length, 0);
   }

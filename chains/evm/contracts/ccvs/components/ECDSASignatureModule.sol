@@ -1,11 +1,22 @@
 // SPDX-License-Identifier: BUSL-1.1
-pragma solidity ^0.8.4;
+pragma solidity ^0.8.24;
+
+import {IVerifierModule} from "../../interfaces/IVerifierModule.sol";
 
 import {Ownable2StepMsgSender} from "@chainlink/contracts/src/v0.8/shared/access/Ownable2StepMsgSender.sol";
 
+import {IERC165} from "@openzeppelin/contracts@5.3.0/utils/introspection/IERC165.sol";
 import {EnumerableSet} from "@openzeppelin/contracts@5.3.0/utils/structs/EnumerableSet.sol";
 
-contract SignatureQuorumValidator is Ownable2StepMsgSender {
+/// @notice Proof module that verifies an ECDSA signature quorum over a message hash.
+/// @dev This module owns one specific proof structure:
+///      `[signatureLength (2 bytes)][signatures (signatureLength bytes)]`.
+///      The hosting verifier forwards only this segment to the module. The signers sign
+///      `keccak256(proofType || messageHash)`, where `proofType` is the proof type the verifier passes in (and which
+///      must equal this module's configured proof type).
+/// @dev The module is a standalone contract: it owns its signer configuration and is administered directly by its
+/// owner. It is registered with a verifier through the verifier's module registry.
+contract ECDSASignatureModule is IVerifierModule, Ownable2StepMsgSender {
   using EnumerableSet for EnumerableSet.AddressSet;
   using EnumerableSet for EnumerableSet.UintSet;
   using EnumerableSet for EnumerableSet.Bytes32Set;
@@ -22,6 +33,8 @@ contract SignatureQuorumValidator is Ownable2StepMsgSender {
   error UnauthorizedSigner();
   error NonOrderedOrNonUniqueSignatures();
   error SignerCannotBeZeroAddress();
+  error InvalidVerifierResults();
+  error InvalidProofType(bytes4 proofType);
 
   /// @dev Struct that contains the signer configuration
   struct SignerConfig {
@@ -39,15 +52,59 @@ contract SignatureQuorumValidator is Ownable2StepMsgSender {
   uint256 internal constant SIGNATURE_LENGTH = 64;
   uint256 internal constant SIGNATURE_COMPONENT_LENGTH = 32;
   uint8 internal constant V_VALUE = 27; // We use ECDSA malleability to have all `v` values be 27.
+  /// @dev The number of bytes allocated to encoding the signature length within the segment.
+  uint256 internal constant SIGNATURE_LENGTH_BYTES = 2;
 
   uint256 internal immutable i_chainID;
+  /// @dev The proof type this module handles. Bound into the signed digest for domain separation.
+  bytes4 internal immutable i_proofType;
 
   mapping(uint64 sourceChainSelector => SignerConfig cfg) private s_signerConfigs;
 
   EnumerableSet.UintSet private s_configuredChains;
 
-  constructor() {
+  constructor(
+    bytes4 proofType
+  ) {
     i_chainID = block.chainid;
+    i_proofType = proofType;
+  }
+
+  /// @inheritdoc IVerifierModule
+  function verifyMessage(
+    uint64 sourceChainSelector,
+    bytes32 messageHash,
+    bytes4 proofType,
+    bytes calldata verifierResults
+  ) external view virtual {
+    if (proofType != i_proofType) {
+      revert InvalidProofType(proofType);
+    }
+
+    if (verifierResults.length < SIGNATURE_LENGTH_BYTES) {
+      revert InvalidVerifierResults();
+    }
+
+    uint256 signatureLength = uint16(bytes2(verifierResults[:SIGNATURE_LENGTH_BYTES]));
+    if (verifierResults.length < SIGNATURE_LENGTH_BYTES + signatureLength) {
+      revert InvalidVerifierResults();
+    }
+
+    // Even though the current version of this module only expects the signature length and signatures to be included
+    // in the segment, bounding it to the given length allows potential forward compatibility with future formats that
+    // supply more data.
+    _validateSignatures(
+      sourceChainSelector,
+      // Signers sign a concatenation of the proof type and the message hash, so signatures cannot be replayed under a
+      // different proof type.
+      keccak256(bytes.concat(proofType, messageHash)),
+      verifierResults[SIGNATURE_LENGTH_BYTES:SIGNATURE_LENGTH_BYTES + signatureLength]
+    );
+  }
+
+  /// @notice Returns the proof type this module handles.
+  function getProofType() external view returns (bytes4) {
+    return i_proofType;
   }
 
   /// @notice Validates the signatures of a given hash. IMPORTANT: the signatures must be provided in order of their
@@ -175,5 +232,12 @@ contract SignatureQuorumValidator is Ownable2StepMsgSender {
 
       emit SignatureConfigSet(update.sourceChainSelector, update.signers, update.threshold);
     }
+  }
+
+  /// @inheritdoc IERC165
+  function supportsInterface(
+    bytes4 interfaceId
+  ) external pure virtual override returns (bool) {
+    return interfaceId == type(IVerifierModule).interfaceId || interfaceId == type(IERC165).interfaceId;
   }
 }

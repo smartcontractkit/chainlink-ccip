@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.24;
 
-import {SignatureQuorumValidator} from "../../ccvs/components/SignatureQuorumValidator.sol";
+import {ECDSASignatureModule} from "../../ccvs/components/ECDSASignatureModule.sol";
 
-contract SignatureQuorumValidatorHelper is SignatureQuorumValidator {
+contract ECDSASignatureModuleHelper is ECDSASignatureModule {
+  constructor(
+    bytes4 proofType
+  ) ECDSASignatureModule(proofType) {}
+
   function validateSignatures(
     uint64 sourceChainSelector,
     bytes32 reportHash,
