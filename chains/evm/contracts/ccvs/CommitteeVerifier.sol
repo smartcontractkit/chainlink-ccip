@@ -40,12 +40,14 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
   error OnlyCallableByStorageLocationsAdmin();
   error UnsupportedProofType(bytes4 proofType);
   error InvalidProofType(bytes4 proofType);
+  error CannotRemovePreferredProofType(bytes4 proofType);
 
   event ConfigSet(DynamicConfig dynamicConfig);
   event StorageLocationsAdminTransferRequested(address indexed from, address indexed to);
   event StorageLocationsAdminTransferred(address indexed from, address indexed to);
   event VerifierModuleSet(bytes4 indexed proofType, address module);
   event VerifierModuleRemoved(bytes4 indexed proofType);
+  event PreferredProofTypeSet(bytes4 proofType);
 
   /// @dev Defines upgradeable configuration parameters.
   struct DynamicConfig {
@@ -78,6 +80,11 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
   /// @dev The set of currently registered proof types.
   EnumerableSet.Bytes32Set private s_supportedProofTypes;
 
+  /// @dev The proof type off-chain executors should produce verification results for. Defaults to the verifier's
+  /// version tag. When several proof modules are registered, this selects the single signing scheme an executor
+  /// should attach signatures for.
+  bytes4 private s_preferredProofType;
+
   constructor(
     DynamicConfig memory dynamicConfig,
     string[] memory storageLocations,
@@ -86,6 +93,7 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
   ) BaseVerifier(storageLocations, rmn, versionTag) {
     _setDynamicConfig(dynamicConfig);
     s_storageLocationsAdmin = msg.sender;
+    s_preferredProofType = versionTag;
   }
 
   /// @inheritdoc ICrossChainVerifierV1
@@ -156,7 +164,13 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
       }
 
       if (address(arg.module) == address(0)) {
-        if (s_supportedProofTypes.remove(bytes32(arg.proofType))) {
+        if (s_supportedProofTypes.contains(bytes32(arg.proofType))) {
+          // The preferred proof type must always remain registered so executors have a valid signing scheme.
+          if (arg.proofType == s_preferredProofType) {
+            revert CannotRemovePreferredProofType(arg.proofType);
+          }
+
+          s_supportedProofTypes.remove(bytes32(arg.proofType));
           delete s_verifierModules[arg.proofType];
           emit VerifierModuleRemoved(arg.proofType);
         }
@@ -177,8 +191,16 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
     return address(s_verifierModules[proofType]);
   }
 
-  /// @notice Returns all registered proof modules.
-  function getAllVerifierModules() external view returns (VerifierModuleArgs[] memory modules) {
+  /// @notice Returns all registered proof modules and the preferred proof type.
+  /// @return modules The registered proof modules.
+  /// @return preferredProofType The proof type off-chain executors should produce verification results for. When
+  /// several proof modules are registered, this identifies the single signing scheme an executor should attach
+  /// signatures for.
+  function getAllVerifierModules()
+    external
+    view
+    returns (VerifierModuleArgs[] memory modules, bytes4 preferredProofType)
+  {
     uint256 length = s_supportedProofTypes.length();
     modules = new VerifierModuleArgs[](length);
 
@@ -187,7 +209,23 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
       modules[i] = VerifierModuleArgs({proofType: proofType, module: s_verifierModules[proofType]});
     }
 
-    return modules;
+    return (modules, s_preferredProofType);
+  }
+
+  /// @notice Sets the preferred proof type.
+  /// @param proofType The proof type off-chain executors should produce verification results for.
+  /// @dev The proof type must already be registered as a proof module. The preferred proof type cannot be removed
+  /// while it remains preferred.
+  function setPreferredProofType(
+    bytes4 proofType
+  ) external onlyOwner {
+    if (address(s_verifierModules[proofType]) == address(0)) {
+      revert UnsupportedProofType(proofType);
+    }
+
+    s_preferredProofType = proofType;
+
+    emit PreferredProofTypeSet(proofType);
   }
 
   // ================================================================
