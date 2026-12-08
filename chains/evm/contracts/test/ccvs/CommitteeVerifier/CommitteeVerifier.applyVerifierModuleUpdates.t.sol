@@ -2,7 +2,6 @@
 pragma solidity ^0.8.24;
 
 import {CommitteeVerifier} from "../../../ccvs/CommitteeVerifier.sol";
-import {SignatureQuorumValidator} from "../../../ccvs/components/SignatureQuorumValidator.sol";
 import {IVerifierModule} from "../../../interfaces/IVerifierModule.sol";
 import {MessageV1Codec} from "../../../libraries/MessageV1Codec.sol";
 import {MockVerifierModule} from "../../mocks/MockVerifierModule.sol";
@@ -65,18 +64,18 @@ contract CommitteeVerifier_applyVerifierModuleUpdates is CommitteeVerifierSetup 
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
   }
 
-  function test_verifyMessage_FallsBackToDefaultModuleForUnknownProofType() public {
+  function test_verifyMessage_RevertWhen_UnknownProofType() public {
     (MessageV1Codec.MessageV1 memory message,) = _generateBasicMessageV1();
     bytes32 messageHash = _generateMessageHash(message);
 
-    // An unregistered proof type falls back to the default module, which then rejects the mismatched version.
+    // An unregistered proof type is rejected; there is no backwards-compatibility fallback.
     bytes memory verifierResults = abi.encodePacked(UNKNOWN_PROOF_TYPE, uint16(0));
 
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.InvalidCCVVersion.selector, UNKNOWN_PROOF_TYPE));
+    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.UnsupportedProofType.selector, UNKNOWN_PROOF_TYPE));
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
   }
 
-  function test_verifyMessage_RemovingDefaultModuleMakesLegacyProofUnsupported() public {
+  function test_verifyMessage_RemovingDefaultModuleMakesProofUnsupported() public {
     CommitteeVerifier.VerifierModuleArgs[] memory args = new CommitteeVerifier.VerifierModuleArgs[](1);
     args[0] = CommitteeVerifier.VerifierModuleArgs({proofType: VERSION_TAG_V2_0_0, module: IVerifierModule(address(0))});
     s_committeeVerifier.applyVerifierModuleUpdates(args);
@@ -106,13 +105,5 @@ contract CommitteeVerifier_applyVerifierModuleUpdates is CommitteeVerifierSetup 
 
     vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.InvalidProofType.selector, bytes4(0)));
     s_committeeVerifier.applyVerifierModuleUpdates(args);
-  }
-
-  function test_verifyMessage_RevertWhen_VerifierResultsTooShort() public {
-    (MessageV1Codec.MessageV1 memory message,) = _generateBasicMessageV1();
-    bytes32 messageHash = _generateMessageHash(message);
-
-    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.InvalidVerifierResults.selector));
-    s_committeeVerifier.verifyMessage(message, messageHash, hex"0102");
   }
 }

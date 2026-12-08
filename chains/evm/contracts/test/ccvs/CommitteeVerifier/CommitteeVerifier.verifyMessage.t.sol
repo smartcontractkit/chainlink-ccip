@@ -3,7 +3,6 @@ pragma solidity ^0.8.24;
 
 import {CommitteeVerifier} from "../../../ccvs/CommitteeVerifier.sol";
 import {BaseVerifier} from "../../../ccvs/components/BaseVerifier.sol";
-import {SignatureQuorumValidator} from "../../../ccvs/components/SignatureQuorumValidator.sol";
 import {MessageV1Codec} from "../../../libraries/MessageV1Codec.sol";
 import {CommitteeVerifierSetup} from "./CommitteeVerifierSetup.t.sol";
 
@@ -33,17 +32,25 @@ contract CommitteeVerifier_verifyMessage is CommitteeVerifierSetup {
 
   // Reverts
 
-  function test_verifyMessage_RevertWhen_InvalidVerifierResults_InvalidPrefix() public {
+  function test_verifyMessage_RevertWhen_InvalidVerifierResults_MissingSignatureLength() public {
     (MessageV1Codec.MessageV1 memory message,) = _generateBasicMessageV1();
     bytes32 messageHash = _generateMessageHash(message);
 
-    // Create verifierResults with only 1 byte (missing signature length & verifier version).
-    // Reverts because we need 2 bytes for uint16 & 4 bytes for verifier version.
-    bytes memory verifierResults = hex"0102030405";
+    // Registered proof type, but only 5 bytes total: too short to contain the signature length.
+    bytes memory verifierResults = abi.encodePacked(s_versionTag, hex"05");
 
-    // Should revert with InvalidVerifierResults when verifierResults is too short to contain signature length & verifier version.
+    // Should revert with InvalidVerifierResults when verifierResults is too short to contain the signature length.
     vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.InvalidVerifierResults.selector));
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
+  }
+
+  function test_verifyMessage_RevertWhen_ProofTypeTooShort() public {
+    (MessageV1Codec.MessageV1 memory message,) = _generateBasicMessageV1();
+    bytes32 messageHash = _generateMessageHash(message);
+
+    // Fewer than 4 bytes cannot carry a proof-type signal.
+    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.InvalidVerifierResults.selector));
+    s_committeeVerifier.verifyMessage(message, messageHash, hex"010203");
   }
 
   function test_verifyMessage_RevertWhen_InvalidVerifierResults_SignatureLengthExceedsVerifierResults() public {
@@ -58,15 +65,15 @@ contract CommitteeVerifier_verifyMessage is CommitteeVerifierSetup {
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
   }
 
-  function test_verifyMessage_RevertWhen_InvalidVersion() public {
+  function test_verifyMessage_RevertWhen_UnknownProofType() public {
     (MessageV1Codec.MessageV1 memory message,) = _generateBasicMessageV1();
     bytes32 messageHash = _generateMessageHash(message);
 
-    // Has expected length, but the version (0x01020304) is incorrect.
+    // Has expected length, but the leading proof type (0x01020304) is not registered.
     bytes memory verifierResults = hex"010203040506";
 
-    // Should revert with InvalidCCVVersion when the version is incorrect.
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.InvalidCCVVersion.selector, bytes4(0x01020304)));
+    // Should revert with UnsupportedProofType when the proof type is not registered.
+    vm.expectRevert(abi.encodeWithSelector(CommitteeVerifier.UnsupportedProofType.selector, bytes4(0x01020304)));
     s_committeeVerifier.verifyMessage(message, messageHash, verifierResults);
   }
 

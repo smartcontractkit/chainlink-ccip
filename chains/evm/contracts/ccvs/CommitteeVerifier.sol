@@ -19,8 +19,8 @@ import {EnumerableSet} from "@openzeppelin/contracts@5.3.0/utils/structs/Enumera
 /// light-client update) is implemented by a separate `IVerifierModule` contract that the owner can register or remove
 /// over time. This contract intentionally knows nothing about any specific proof structure.
 /// @dev Routing: the first 4 bytes of `verifierResults` are interpreted as the proof-type signal and used to look up
-/// the module. For backwards compatibility, when the proof type is not recognised the verifier falls back to the
-/// module registered under its own version tag (the legacy ECDSA signature-quorum structure).
+/// the module. Routing is strict: an unregistered proof type reverts. Legacy verifierResults never reach this verifier
+/// because the `VersionedVerifierResolver` routes them to the verifier instance they were produced for.
 /// @dev The committeeVerifier does NOT have built in domain separation. This means that if you want to run multiple
 /// instances, you should ensure that each has a distinct set of signers. Additional defence in depth can be achieved by
 /// ensuring that each instance uses a non-overlapping version tag, as the version tag is included in the signed data
@@ -119,8 +119,9 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
   /// @notice Resolves the proof module responsible for the given verifierResults.
   /// @param verifierResults The verifierResults whose leading bytes carry the proof-type signal.
   /// @return module The resolved proof module.
-  /// @dev Falls back to the module registered under this verifier's version tag when the proof type is not
-  /// recognised, preserving backwards compatibility with the legacy ECDSA signature-quorum structure.
+  /// @dev Routing is strict: the leading 4 bytes must match a registered proof module. Legacy verifierResults are
+  /// routed to their own verifier instance by the `VersionedVerifierResolver`, so this verifier only ever sees the
+  /// schema it was deployed for and does not need a backwards-compatibility fallback.
   function _resolveVerifierModule(
     bytes calldata verifierResults
   ) internal view returns (IVerifierModule module) {
@@ -130,11 +131,6 @@ contract CommitteeVerifier is Ownable2StepMsgSender, ICrossChainVerifierV1, Base
 
     bytes4 proofType = bytes4(verifierResults[:PROOF_TYPE_BYTES]);
     module = s_verifierModules[proofType];
-    if (address(module) == address(0)) {
-      // Backwards compatibility: the legacy verifierResults carry no explicit proof-type signal, so assume the
-      // default module registered under this verifier's version tag.
-      module = s_verifierModules[versionTag()];
-    }
     if (address(module) == address(0)) {
       revert UnsupportedProofType(proofType);
     }
