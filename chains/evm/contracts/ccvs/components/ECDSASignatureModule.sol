@@ -15,7 +15,7 @@ import {EnumerableSet} from "@openzeppelin/contracts@5.3.0/utils/structs/Enumera
 ///      `verifierResults` to this module. The signers sign `keccak256(verifierVersion || messageHash)`.
 /// @dev The module is a standalone contract: it owns its signer configuration and is administered directly by its
 /// owner. It is registered with a verifier through the verifier's module registry.
-contract SignatureQuorumValidator is IVerifierModule, Ownable2StepMsgSender {
+contract ECDSASignatureModule is IVerifierModule, Ownable2StepMsgSender {
   using EnumerableSet for EnumerableSet.AddressSet;
   using EnumerableSet for EnumerableSet.UintSet;
   using EnumerableSet for EnumerableSet.Bytes32Set;

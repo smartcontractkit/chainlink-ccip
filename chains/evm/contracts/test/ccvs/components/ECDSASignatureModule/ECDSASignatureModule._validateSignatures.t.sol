@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.24;
 
-import {SignatureQuorumValidator} from "../../../../ccvs/components/SignatureQuorumValidator.sol";
-import {SignatureQuorumValidatorHelper} from "../../../helpers/SignatureQuorumValidatorHelper.sol";
+import {ECDSASignatureModule} from "../../../../ccvs/components/ECDSASignatureModule.sol";
+import {ECDSASignatureModuleHelper} from "../../../helpers/ECDSASignatureModuleHelper.sol";
 import {SignatureValidatorSetup} from "./SignatureValidatorSetup.t.sol";
 
-contract SignatureQuorumValidator_validateSignatures is SignatureValidatorSetup {
+contract ECDSASignatureModule_validateSignatures is SignatureValidatorSetup {
   bytes32 internal constant TEST_HASH = keccak256("test message");
 
   function _createSignatures(
@@ -23,7 +23,7 @@ contract SignatureQuorumValidator_validateSignatures is SignatureValidatorSetup 
   }
 
   function test_validateSignatures_MultipleSignatures() public {
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 3);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 3);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     uint256[] memory signerKeys = new uint256[](3);
@@ -38,7 +38,7 @@ contract SignatureQuorumValidator_validateSignatures is SignatureValidatorSetup 
 
   function test_validateSignatures_ExtraSignatures() public {
     // Set threshold to 2 but provide 3 signatures.
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 2);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 2);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     uint256[] memory signerKeys = new uint256[](3);
@@ -56,11 +56,9 @@ contract SignatureQuorumValidator_validateSignatures is SignatureValidatorSetup 
 
   function test_validateSignatures_RevertWhen_NoSignersConfiguredOnSource() public {
     // Deploy new verifier with no signers.
-    SignatureQuorumValidatorHelper newVerifier = new SignatureQuorumValidatorHelper(VERSION_TAG);
+    ECDSASignatureModuleHelper newVerifier = new ECDSASignatureModuleHelper(VERSION_TAG);
 
-    vm.expectRevert(
-      abi.encodeWithSelector(SignatureQuorumValidator.SourceNotConfigured.selector, SOURCE_CHAIN_SELECTOR)
-    );
+    vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.SourceNotConfigured.selector, SOURCE_CHAIN_SELECTOR));
     newVerifier.validateSignatures(SOURCE_CHAIN_SELECTOR, TEST_HASH, "");
   }
 
@@ -72,7 +70,7 @@ contract SignatureQuorumValidator_validateSignatures is SignatureValidatorSetup 
     bytes32 hashSourceB = keccak256("message-src-b");
 
     uint64 sourceBChainSelector = 20;
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(sourceBChainSelector, s_validSigners, 3);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(sourceBChainSelector, s_validSigners, 3);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     uint256[] memory signerKeys = new uint256[](3);
@@ -83,12 +81,12 @@ contract SignatureQuorumValidator_validateSignatures is SignatureValidatorSetup 
     bytes memory signaturesForSourceAMessage = _createSignatures(signerKeys, hashSourceA);
 
     // Trying to validate source B's message using a the signatures for source A should revert.
-    vm.expectRevert(SignatureQuorumValidator.UnauthorizedSigner.selector);
+    vm.expectRevert(ECDSASignatureModule.UnauthorizedSigner.selector);
     s_sigQuorumVerifier.validateSignatures(sourceBChainSelector, hashSourceB, signaturesForSourceAMessage);
   }
 
   function test_validateSignatures_RevertWhen_ForkedChain() public {
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 1);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 1);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     uint256[] memory signerKeys = new uint256[](1);
@@ -100,12 +98,12 @@ contract SignatureQuorumValidator_validateSignatures is SignatureValidatorSetup 
     uint256 newChainId = originalChainId + 100000;
     vm.chainId(newChainId);
 
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.ForkedChain.selector, originalChainId, newChainId));
+    vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.ForkedChain.selector, originalChainId, newChainId));
     s_sigQuorumVerifier.validateSignatures(SOURCE_CHAIN_SELECTOR, TEST_HASH, signatures);
   }
 
   function test_validateSignatures_RevertWhen_WrongNumberOfSignatures() public {
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 3);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 3);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     // Provide only 2 signatures when 3 are required.
@@ -115,12 +113,12 @@ contract SignatureQuorumValidator_validateSignatures is SignatureValidatorSetup 
 
     bytes memory signatures = _createSignatures(signerKeys, TEST_HASH);
 
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.WrongNumberOfSignatures.selector));
+    vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.WrongNumberOfSignatures.selector));
     s_sigQuorumVerifier.validateSignatures(SOURCE_CHAIN_SELECTOR, TEST_HASH, signatures);
   }
 
   function test_validateSignatures_RevertWhen_UnauthorizedSigner() public {
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 1);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 1);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     // Use a signer key not in the valid set.
@@ -130,12 +128,12 @@ contract SignatureQuorumValidator_validateSignatures is SignatureValidatorSetup 
 
     bytes memory signatures = _createSignatures(signerKeys, TEST_HASH);
 
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.UnauthorizedSigner.selector));
+    vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.UnauthorizedSigner.selector));
     s_sigQuorumVerifier.validateSignatures(SOURCE_CHAIN_SELECTOR, TEST_HASH, signatures);
   }
 
   function test_validateSignatures_RevertWhen_UnorderedSignatures() public {
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 2);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 2);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     // Get two signers and ensure they're ordered, then reverse them.
@@ -156,30 +154,30 @@ contract SignatureQuorumValidator_validateSignatures is SignatureValidatorSetup 
     (bytes32 r0, bytes32 s0) = _signWithV27(key0, TEST_HASH);
     bytes memory signatures = abi.encodePacked(r1, s1, r0, s0);
 
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.NonOrderedOrNonUniqueSignatures.selector));
+    vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.NonOrderedOrNonUniqueSignatures.selector));
     s_sigQuorumVerifier.validateSignatures(SOURCE_CHAIN_SELECTOR, TEST_HASH, signatures);
   }
 
   function test_validateSignatures_RevertWhen_DuplicateSignatures() public {
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 2);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 2);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     // Create duplicate signatures manually.
     (bytes32 r, bytes32 s) = _signWithV27(s_validSignerKeys[0], TEST_HASH);
     bytes memory signatures = abi.encodePacked(r, s, r, s); // Same signature twice.
 
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.NonOrderedOrNonUniqueSignatures.selector));
+    vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.NonOrderedOrNonUniqueSignatures.selector));
     s_sigQuorumVerifier.validateSignatures(SOURCE_CHAIN_SELECTOR, TEST_HASH, signatures);
   }
 
   function test_validateSignatures_RevertWhen_InvalidSignatureLength() public {
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 1);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 1);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     // Create signature with wrong length (63 bytes instead of 64).
     bytes memory invalidSignature = new bytes(63);
 
-    vm.expectRevert(abi.encodeWithSelector(SignatureQuorumValidator.WrongNumberOfSignatures.selector));
+    vm.expectRevert(abi.encodeWithSelector(ECDSASignatureModule.WrongNumberOfSignatures.selector));
     s_sigQuorumVerifier.validateSignatures(SOURCE_CHAIN_SELECTOR, TEST_HASH, invalidSignature);
   }
 }

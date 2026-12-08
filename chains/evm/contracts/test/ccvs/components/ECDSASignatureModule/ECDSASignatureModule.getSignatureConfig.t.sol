@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity ^0.8.24;
 
-import {
-  SignatureQuorumValidator,
-  SignatureQuorumValidatorHelper
-} from "../../../helpers/SignatureQuorumValidatorHelper.sol";
+import {ECDSASignatureModule, ECDSASignatureModuleHelper} from "../../../helpers/ECDSASignatureModuleHelper.sol";
 import {SignatureValidatorSetup} from "./SignatureValidatorSetup.t.sol";
 
-contract SignatureQuorumValidator_getSignatureConfig is SignatureValidatorSetup {
+contract ECDSASignatureModule_getSignatureConfig is SignatureValidatorSetup {
   function test_getSignatureConfig_InitialState() public view {
     (address[] memory signers, uint8 threshold) = s_sigQuorumVerifier.getSignatureConfig(SOURCE_CHAIN_SELECTOR);
 
@@ -34,7 +31,7 @@ contract SignatureQuorumValidator_getSignatureConfig is SignatureValidatorSetup 
     newSigners[2] = makeAddr("newSigner3");
     uint8 newThreshold = 2;
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates =
+    ECDSASignatureModule.SignatureConfig[] memory updates =
       _createUpdate(SOURCE_CHAIN_SELECTOR, newSigners, newThreshold);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
@@ -51,7 +48,7 @@ contract SignatureQuorumValidator_getSignatureConfig is SignatureValidatorSetup 
 
   function test_getSignatureConfig_EmptyConfiguration() public {
     // Deploy new verifier with no initial setup.
-    SignatureQuorumValidatorHelper newVerifier = new SignatureQuorumValidatorHelper(VERSION_TAG);
+    ECDSASignatureModuleHelper newVerifier = new ECDSASignatureModuleHelper(VERSION_TAG);
 
     (address[] memory signers, uint8 threshold) = newVerifier.getSignatureConfig(SOURCE_CHAIN_SELECTOR);
 
@@ -63,7 +60,7 @@ contract SignatureQuorumValidator_getSignatureConfig is SignatureValidatorSetup 
     address[] memory singleSigner = new address[](1);
     singleSigner[0] = makeAddr("soloSigner");
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, singleSigner, 1);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, singleSigner, 1);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     (address[] memory signers, uint8 threshold) = s_sigQuorumVerifier.getSignatureConfig(SOURCE_CHAIN_SELECTOR);
@@ -79,7 +76,7 @@ contract SignatureQuorumValidator_getSignatureConfig is SignatureValidatorSetup 
       largeSignerSet[i] = makeAddr(string(abi.encodePacked("signer", i)));
     }
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, largeSignerSet, 7);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, largeSignerSet, 7);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     (address[] memory signers, uint8 threshold) = s_sigQuorumVerifier.getSignatureConfig(SOURCE_CHAIN_SELECTOR);
@@ -98,7 +95,7 @@ contract SignatureQuorumValidator_getSignatureConfig is SignatureValidatorSetup 
     firstSigners[0] = makeAddr("first1");
     firstSigners[1] = makeAddr("first2");
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, firstSigners, 1);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, firstSigners, 1);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
 
     (address[] memory signers1, uint8 threshold1) = s_sigQuorumVerifier.getSignatureConfig(SOURCE_CHAIN_SELECTOR);

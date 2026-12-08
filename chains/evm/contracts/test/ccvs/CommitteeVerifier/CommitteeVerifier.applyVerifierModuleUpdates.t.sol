@@ -31,14 +31,14 @@ contract CommitteeVerifier_applyVerifierModuleUpdates is CommitteeVerifierSetup 
   }
 
   function test_getAllVerifierModules_ReturnsRegisteredModulesAndPreferred() public view {
-    assertEq(s_committeeVerifier.getVerifierModule(VERSION_TAG_V2_0_0), address(s_signatureQuorumModule));
+    assertEq(s_committeeVerifier.getVerifierModule(VERSION_TAG_V2_0_0), address(s_ecdsaModule));
 
     (CommitteeVerifier.VerifierModuleArgs[] memory modules, bytes4 preferredProofType) =
       s_committeeVerifier.getAllVerifierModules();
 
     assertEq(modules.length, 1);
     assertEq(modules[0].proofType, VERSION_TAG_V2_0_0);
-    assertEq(address(modules[0].module), address(s_signatureQuorumModule));
+    assertEq(address(modules[0].module), address(s_ecdsaModule));
     assertEq(preferredProofType, VERSION_TAG_V2_0_0);
   }
 

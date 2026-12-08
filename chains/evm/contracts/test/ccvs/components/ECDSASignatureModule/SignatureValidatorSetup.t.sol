@@ -2,10 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {BaseTest} from "../../../BaseTest.t.sol";
-import {
-  SignatureQuorumValidator,
-  SignatureQuorumValidatorHelper
-} from "../../../helpers/SignatureQuorumValidatorHelper.sol";
+import {ECDSASignatureModule, ECDSASignatureModuleHelper} from "../../../helpers/ECDSASignatureModuleHelper.sol";
 
 contract SignatureValidatorSetup is BaseTest {
   // 4 hardcoded private keys that are chosen to work with v=27 ecrecover
@@ -22,9 +19,9 @@ contract SignatureValidatorSetup is BaseTest {
 
   bytes internal constant REPORT = abi.encode("testReport");
 
-  bytes4 internal constant VERSION_TAG = bytes4(keccak256("SignatureQuorumValidator 1.0.0"));
+  bytes4 internal constant VERSION_TAG = bytes4(keccak256("ECDSASignatureModule 1.0.0"));
 
-  SignatureQuorumValidatorHelper internal s_sigQuorumVerifier;
+  ECDSASignatureModuleHelper internal s_sigQuorumVerifier;
 
   function setUp() public virtual override {
     BaseTest.setUp();
@@ -43,12 +40,12 @@ contract SignatureValidatorSetup is BaseTest {
     s_validSigners[2] = vm.addr(PRIVATE_KEY_2);
     s_validSigners[3] = vm.addr(PRIVATE_KEY_3);
 
-    SignatureQuorumValidator.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 1);
+    ECDSASignatureModule.SignatureConfig[] memory updates = _createUpdate(SOURCE_CHAIN_SELECTOR, s_validSigners, 1);
 
     // Sort signers and keys by address to ensure proper ordering.
     _sortSignersByAddress();
 
-    s_sigQuorumVerifier = new SignatureQuorumValidatorHelper(VERSION_TAG);
+    s_sigQuorumVerifier = new ECDSASignatureModuleHelper(VERSION_TAG);
     s_sigQuorumVerifier.applySignatureConfigs(new uint64[](0), updates);
   }
 
@@ -56,8 +53,8 @@ contract SignatureValidatorSetup is BaseTest {
     uint64 sourceChainSelector,
     address[] memory signers,
     uint8 threshold
-  ) internal pure returns (SignatureQuorumValidator.SignatureConfig[] memory updates) {
-    updates = new SignatureQuorumValidator.SignatureConfig[](1);
+  ) internal pure returns (ECDSASignatureModule.SignatureConfig[] memory updates) {
+    updates = new ECDSASignatureModule.SignatureConfig[](1);
     updates[0].sourceChainSelector = sourceChainSelector;
     updates[0].signers = signers;
     updates[0].threshold = threshold;
@@ -76,7 +73,7 @@ contract SignatureValidatorSetup is BaseTest {
   }
 
   function _assertConfigPresent(
-    SignatureQuorumValidator.SignatureConfig[] memory configs,
+    ECDSASignatureModule.SignatureConfig[] memory configs,
     uint64 selector,
     address[] memory expectedSigners,
     uint8 expectedThreshold
@@ -112,7 +109,7 @@ contract SignatureValidatorSetup is BaseTest {
     }
   }
 
-  /// @notice Helper to create a signature with v=27 (required by SignatureQuorumValidator)
+  /// @notice Helper to create a signature with v=27 (required by ECDSASignatureModule)
   /// @param privateKey The private key to sign with
   /// @param hash The hash to sign
   /// @return r The r component of the signature
@@ -123,7 +120,7 @@ contract SignatureValidatorSetup is BaseTest {
   ) internal pure returns (bytes32 r, bytes32 s) {
     (uint8 v, bytes32 _r, bytes32 _s) = vm.sign(privateKey, hash);
 
-    // SignatureQuorumValidator only supports sigs with v=27, so adjust if necessary.
+    // ECDSASignatureModule only supports sigs with v=27, so adjust if necessary.
     // Any valid ECDSA sig (r, s, v) can be "flipped" into (r, s*, v*) without knowing the private key.
     // https://github.com/kadenzipfel/smart-contract-vulnerabilities/blob/master/vulnerabilities/signature-malleability.md
     if (v == 28) {
