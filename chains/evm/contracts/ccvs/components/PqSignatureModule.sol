@@ -23,11 +23,15 @@ import {EnumerableSet} from "@openzeppelin/contracts@5.3.0/utils/structs/Enumera
 ///      `[count (2 bytes)][signature_0]...[signature_{count-1}]`
 ///      where each `signature` is
 ///      `[signerIndex (1 byte)][leafIndex (4 bytes)][wotsSignature (LEN * 32 bytes)][authPath (treeHeight * 32 bytes)]`.
-///      The hosting verifier forwards only this segment; the scheme/proof-type signal is part of the verifier's
-///      combination, and this module's configured proof type is bound into the signed digest for domain separation,
-///      so a signature cannot be replayed under a different proof type.
-/// @dev Simplifications vs. standardized schemes: no WOTS+ key bitmasks/randomization, fixed Winternitz parameter
-/// (w = 16). A production design would use the full WOTS+ construction and a larger tree height.
+///      The hosting verifier forwards only this segment, along with the proof type it selected.
+/// @dev WARNING - ONE-TIME KEYS. Winternitz (WOTS) keys are ONE-TIME: signing two different messages with the same
+/// leaf index leaks that leaf's private key. A view verifier cannot detect reuse, so signing nodes MUST track the next
+/// unused leaf off-chain, keep that state consistent across every chain that shares a root, and rotate to a fresh root
+/// after `2 ** i_treeHeight` signatures. This operational burden is the real cost of a stateful hash-based scheme and
+/// the main argument for the stateless SLH-DSA module.
+/// @dev Simplifications vs. standardized schemes: no WOTS+ key bitmasks/randomization (which weakens resistance to
+/// multi-target attacks), fixed Winternitz parameter (w = 16). A production design would use the full WOTS+
+/// construction and a larger tree height.
 contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
   using EnumerableSet for EnumerableSet.UintSet;
 
@@ -135,19 +139,18 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
       revert InvalidVerifierResults();
     }
 
+    // Only the first `threshold` signatures are validated; any extras are ignored, as in the ECDSA module.
     _verifySignatures(
-      sourceChainSelector,
       cfg,
-      count,
+      threshold,
       // The proof type is bound into the digest for domain separation.
       keccak256(bytes.concat(proofType, messageHash)),
       verifierResults
     );
   }
 
-  /// @dev Verifies each signer's self-contained signature block against its Merkle root.
+  /// @dev Verifies the first `count` signer blocks against their Merkle roots.
   function _verifySignatures(
-    uint64 sourceChainSelector,
     SignerConfig storage cfg,
     uint256 count,
     bytes32 digest,
@@ -170,7 +173,7 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
       }
       seen |= bit;
 
-      _verifySignature(sourceChainSelector, signerIndex, offset, digest, verifierResults);
+      _verifySignature(cfg, signerIndex, offset, digest, verifierResults);
 
       offset += i_signatureBytes;
     }
@@ -178,7 +181,7 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
 
   /// @dev Verifies one signer's signature block (located at `offset`) against the signer's Merkle root.
   function _verifySignature(
-    uint64 sourceChainSelector,
+    SignerConfig storage cfg,
     uint256 signerIndex,
     uint256 offset,
     bytes32 digest,
@@ -195,7 +198,7 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
       verifierResults[offset + SIGNER_INDEX_BYTES + LEAF_INDEX_BYTES + WOTS_SIGNATURE_BYTES:offset + i_signatureBytes];
 
     bytes32 leaf = _computeLeaf(leafIndex, digest, wotsSignature);
-    if (_computeRoot(leaf, leafIndex, authPath) != s_signerConfigs[sourceChainSelector].roots[signerIndex]) {
+    if (_computeRoot(leaf, leafIndex, authPath) != cfg.roots[signerIndex]) {
       revert InvalidProof();
     }
   }
@@ -336,6 +339,18 @@ contract PqSignatureModule is IVerifierModule, Ownable2StepMsgSender {
 
       if (config.threshold == 0 || config.threshold > config.roots.length || config.roots.length > MAX_SIGNERS) {
         revert InvalidSignerConfig();
+      }
+
+      // Reject zero and duplicate roots: otherwise one signer listed k times would satisfy a threshold of k.
+      for (uint256 j; j < config.roots.length; ++j) {
+        if (config.roots[j] == bytes32(0)) {
+          revert InvalidSignerConfig();
+        }
+        for (uint256 k = j + 1; k < config.roots.length; ++k) {
+          if (config.roots[j] == config.roots[k]) {
+            revert InvalidSignerConfig();
+          }
+        }
       }
 
       s_signerConfigs[sourceChainSelector] = SignerConfig({roots: config.roots, threshold: config.threshold});

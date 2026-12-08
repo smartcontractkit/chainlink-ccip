@@ -233,6 +233,19 @@ contract PqSignatureModule_verifyMessage is BaseTest, PqSignatureModuleHelper {
     s_module.applySignerConfigUpdates(configs);
   }
 
+  function test_applySignerConfigUpdates_RevertWhen_DuplicateRoots() public {
+    bytes32[] memory roots = new bytes32[](2);
+    roots[0] = s_keyMaterials[0].root;
+    roots[1] = s_keyMaterials[0].root;
+
+    PqSignatureModule.SignerConfigArgs[] memory configs = new PqSignatureModule.SignerConfigArgs[](1);
+    configs[0] =
+      PqSignatureModule.SignerConfigArgs({sourceChainSelector: SOURCE_CHAIN_SELECTOR, roots: roots, threshold: 2});
+
+    vm.expectRevert(PqSignatureModule.InvalidSignerConfig.selector);
+    s_module.applySignerConfigUpdates(configs);
+  }
+
   function test_constructor_RevertWhen_InvalidTreeHeight() public {
     vm.expectRevert(PqSignatureModule.InvalidTreeHeight.selector);
     new PqSignatureModule(0, PROOF_TYPE);
