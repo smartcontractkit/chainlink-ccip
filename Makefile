@@ -91,7 +91,7 @@ install-custom-linters: install-safebigint
 install-linters: install-golangcilint install-custom-linters
 
 ensure_go_version:
-	@go version | grep -q 'go1.26' || (echo "Please use go1.26" && exit 1)
+	@go version | grep -q 'go1.27' || (echo "Please use go1.27" && exit 1)
 
 ensure_golangcilint:
 	@golangci-lint --version | grep -q '2.15.0' || (echo "Please use golangci-lint 2.15.0, make install-golangcilint" && exit 1)
