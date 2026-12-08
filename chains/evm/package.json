@@ -33,7 +33,7 @@
   ],
   "engines": {
     "node": ">=24",
-    "pnpm": ">=10"
+    "pnpm": ">=12"
   },
   "dependencies": {
     "@chainlink/ace": "1.2.0",
