@@ -318,21 +318,23 @@ var ConfigureCCTPChainForLanes = cldf_ops.NewSequence(
 		// config (applied above); the FeeQuoter is always configured so a lane behaves identically
 		// whether or not the pool holds the fee.
 		feeTokenRef := datastore.AddressRef{ChainSelector: input.ChainSelector, Address: input.USDCToken}
+		feeCfgByDst := make(map[uint64]tokens_core.PartialTokenTransferFeeConfig, len(input.RemoteChains))
 		for remoteChainSelector, remoteChainConfig := range input.RemoteChains {
-			if remoteChainConfig.TokenTransferFeeConfig == nil {
-				continue
+			if remoteChainConfig.TokenTransferFeeConfig != nil {
+				feeCfgByDst[remoteChainSelector] = *remoteChainConfig.TokenTransferFeeConfig
 			}
+		}
+		if len(feeCfgByDst) > 0 {
 			feeBatchOps, _, err := tokens_core.ApplyTokenTransferFeeConfigOnFeeQuoter(
 				b,
 				dep.BlockChains,
 				dep.DataStore,
 				input.ChainSelector,
-				remoteChainSelector,
 				feeTokenRef,
-				*remoteChainConfig.TokenTransferFeeConfig,
+				feeCfgByDst,
 			)
 			if err != nil {
-				return sequences.OnChainOutput{}, fmt.Errorf("failed to apply token transfer fee config for remote chain %d: %w", remoteChainSelector, err)
+				return sequences.OnChainOutput{}, fmt.Errorf("failed to apply token transfer fee configs for chain selector %d: %w", input.ChainSelector, err)
 			}
 			batchOps = append(batchOps, feeBatchOps...)
 		}

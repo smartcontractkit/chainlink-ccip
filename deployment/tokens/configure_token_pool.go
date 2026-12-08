@@ -210,15 +210,19 @@ func configureTokenPoolApply() func(cldf.Environment, ConfigureTokenPoolInput) (
 					reports = append(reports, report.ExecutionReports...)
 				}
 
+				feeCfgByDst := make(map[uint64]PartialTokenTransferFeeConfig, len(pool.Remotes))
 				for _, remote := range pool.Remotes {
 					if remote.TokenTransferFeeConfig != nil {
-						feeBatchOps, feeReports, err := applyTokenTransferFeeConfig(e, selector, remote.RemoteChainSelector, fullPoolRef, fullTokenRef, *remote.TokenTransferFeeConfig)
-						if err != nil {
-							return cldf.ChangesetOutput{}, fmt.Errorf("failed to apply fee config for remote chain selector %d: %w", remote.RemoteChainSelector, err)
-						}
-						batchOps = append(batchOps, feeBatchOps...)
-						reports = append(reports, feeReports...)
+						feeCfgByDst[remote.RemoteChainSelector] = *remote.TokenTransferFeeConfig
 					}
+				}
+				if len(feeCfgByDst) > 0 {
+					feeBatchOps, feeReports, err := applyTokenTransferFeeConfigs(e, selector, fullPoolRef, fullTokenRef, feeCfgByDst)
+					if err != nil {
+						return cldf.ChangesetOutput{}, fmt.Errorf("failed to apply fee configs on chain selector %d: %w", selector, err)
+					}
+					batchOps = append(batchOps, feeBatchOps...)
+					reports = append(reports, feeReports...)
 				}
 			}
 		}

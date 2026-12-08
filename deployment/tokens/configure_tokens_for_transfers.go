@@ -475,6 +475,7 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 		// v2 operations). To avoid this anti-pattern, it would be better
 		// to do this type of resolution here, in the top level changeset
 		// as it's already responsible for multi-version orchestration.
+		feeCfgByDst := make(map[uint64]PartialTokenTransferFeeConfig, len(remoteChains))
 		for remoteSelector, inCfg := range remoteChains {
 			var feeCfg *PartialTokenTransferFeeConfig
 			if inCfg.MigrationMetadata.IsPopulated() {
@@ -483,20 +484,16 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 				feeCfg = inCfg.TokenTransferFeeConfig
 			}
 			if feeCfg != nil {
-				feeBatchOps, feeReports, err := applyTokenTransferFeeConfig(
-					e,
-					selector,
-					remoteSelector,
-					tokenPool,
-					fullTokenRef,
-					*feeCfg,
-				)
-				if err != nil {
-					return nil, nil, nil, fmt.Errorf("failed to apply token transfer fee config for remote chain selector %d: %w", remoteSelector, err)
-				}
-				batchOps = append(batchOps, feeBatchOps...)
-				reports = append(reports, feeReports...)
+				feeCfgByDst[remoteSelector] = *feeCfg
 			}
+		}
+		if len(feeCfgByDst) > 0 {
+			feeBatchOps, feeReports, err := applyTokenTransferFeeConfigs(e, selector, tokenPool, fullTokenRef, feeCfgByDst)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("failed to apply token transfer fee configs for chain selector %d: %w", selector, err)
+			}
+			batchOps = append(batchOps, feeBatchOps...)
+			reports = append(reports, feeReports...)
 		}
 
 		// Reverse-propagate the new pool address to every counterpart discovered by autoMigrateRemoteChains.
@@ -675,37 +672,43 @@ func snapshotActivePools(e cldf.Environment, tokenRegistry *TokenAdapterRegistry
 	return snapshot, nil
 }
 
-func applyTokenTransferFeeConfig(
+// applyTokenTransferFeeConfigs applies the requested fee configs for every src→dst lane of a
+// source chain. FeeQuoter and token-pool writes are each grouped by target contract, so each
+// contract is called once.
+//
+// NOTE: fees can be configured on either the pool or fee quoter. If a v1.6 OnRamp
+// is being used, then the FeeQuoter has precedence and the pool fees are ignored.
+// If a v2.0 OnRamp is being used, then the pool fees have precedence, and if they
+// are disabled, then the FeeQuoter fees are used as a fallback. Both are written so
+// the effective fee is the same regardless of which OnRamp version is live.
+func applyTokenTransferFeeConfigs(
 	e cldf.Environment,
-	src, dst uint64,
+	src uint64,
 	fullSrcPoolRef datastore.AddressRef,
 	fullSrcTokenRef datastore.AddressRef,
-	srcToDstFeeCfg PartialTokenTransferFeeConfig,
+	srcToDstFeeCfgs map[uint64]PartialTokenTransferFeeConfig,
 ) ([]mcms_types.BatchOperation, []cldf_ops.Report[any, any], error) {
 	if fullSrcPoolRef.Version == nil {
-		return nil, nil, fmt.Errorf("token pool version is required to apply token transfer fee config for chain selector %d and remote chain selector %d", src, dst)
+		return nil, nil, fmt.Errorf("token pool version is required to apply token transfer fee config for chain selector %d", src)
 	}
 
-	// NOTE: fees can be configured on either the pool or fee quoter. If a v1.6 OnRamp
-	// is being used, then the FeeQuoter has precedence and the pool fees are ignored.
-	// If a v2.0 OnRamp is being used, then the pool fees have precedence, and if they
-	// are disabled, then the FeeQuoter fees are used as a fallback.
 	var batches []mcms_types.BatchOperation
 	var reports []cldf_ops.Report[any, any]
-	if fqBatches, fqReports, err := ApplyTokenTransferFeeConfigOnFeeQuoter(e.OperationsBundle, e.BlockChains, e.DataStore, src, dst, fullSrcTokenRef, srcToDstFeeCfg); err != nil {
-		return nil, nil, fmt.Errorf("failed to apply token transfer fee config on fee quoter for chain selector %d and remote chain selector %d: %w", src, dst, err)
-	} else {
-		batches = append(batches, fqBatches...)
-		reports = append(reports, fqReports...)
+
+	fqBatches, fqReports, err := ApplyTokenTransferFeeConfigOnFeeQuoter(e.OperationsBundle, e.BlockChains, e.DataStore, src, fullSrcTokenRef, srcToDstFeeCfgs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to apply token transfer fee config on fee quoter for chain selector %d: %w", src, err)
 	}
+	batches = append(batches, fqBatches...)
+	reports = append(reports, fqReports...)
 
 	if fullSrcPoolRef.Version.GreaterThanEqual(utils.Version_2_0_0) {
-		if poolBatches, poolReports, err := applyTokenTransferFeeConfigOnTokenPool(e, src, dst, fullSrcPoolRef, fullSrcTokenRef, srcToDstFeeCfg); err != nil {
-			return nil, nil, fmt.Errorf("failed to apply token transfer fee config on token pool for chain selector %d and remote chain selector %d: %w", src, dst, err)
-		} else {
-			batches = append(batches, poolBatches...)
-			reports = append(reports, poolReports...)
+		poolBatches, poolReports, err := applyTokenTransferFeeConfigOnTokenPool(e, src, fullSrcPoolRef, fullSrcTokenRef, srcToDstFeeCfgs)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to apply token transfer fee config on token pool for chain selector %d: %w", src, err)
 		}
+		batches = append(batches, poolBatches...)
+		reports = append(reports, poolReports...)
 	}
 
 	return batches, reports, nil
@@ -713,49 +716,60 @@ func applyTokenTransferFeeConfig(
 
 func applyTokenTransferFeeConfigOnTokenPool(
 	e cldf.Environment,
-	src, dst uint64,
+	src uint64,
 	fullSrcPoolRef datastore.AddressRef,
 	fullSrcTokenRef datastore.AddressRef,
-	partial PartialTokenTransferFeeConfig,
+	srcToDstFeeCfgs map[uint64]PartialTokenTransferFeeConfig,
 ) ([]mcms_types.BatchOperation, []cldf_ops.Report[any, any], error) {
 	feeAdapter, err := ResolveTokenFeeAdapter(e, src, fullSrcPoolRef)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to resolve token fee adapter for chain selector %d and token pool address %s: %w", src, fullSrcPoolRef.Address, err)
 	}
 	if fullSrcPoolRef.Address == "" {
-		return nil, nil, fmt.Errorf("token pool address is required to apply token transfer fee config for chain selector %d and remote chain selector %d", src, dst)
+		return nil, nil, fmt.Errorf("token pool address is required to apply token transfer fee config for chain selector %d", src)
 	}
 	poolAddress, err := TokenPoolCounterpartAddress(e, src, fullSrcPoolRef, fullSrcTokenRef)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to derive token pool address for chain selector %d and remote chain selector %d: %w", src, dst, err)
+		return nil, nil, fmt.Errorf("failed to derive token pool address for chain selector %d: %w", src, err)
 	}
 
-	onChainConfig, err := feeAdapter.GetOnchainTokenTransferFeeConfig(e, poolAddress, src, dst)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get on-chain token transfer fee config for pool %s on chain selector %d and remote chain selector %d: %w", poolAddress, src, dst, err)
-	}
-	defaultConfig := GetDefaultChainAgnosticTokenTransferFeeConfig(
-		src,
-		dst,
-	)
+	settings := make(map[uint64]*TokenTransferFeeConfig, len(srcToDstFeeCfgs))
+	for _, dst := range slices.Sorted(maps.Keys(srcToDstFeeCfgs)) {
+		partial := srcToDstFeeCfgs[dst]
 
-	// Resolution strategy:
-	// (1) If on-chain config is enabled, merge it with the user's provided config (giving precedence to user's config)
-	// (2) Fall back to sensible defaults merged with user's provided config (giving precedence to user's config)
-	var requestedConfig TokenTransferFeeConfig
-	if onChainConfig.IsEnabled {
-		requestedConfig = partial.MergeWith(onChainConfig)
-	} else {
-		requestedConfig = partial.MergeWith(defaultConfig)
+		onChainConfig, err := feeAdapter.GetOnchainTokenTransferFeeConfig(e, poolAddress, src, dst)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to get on-chain token transfer fee config for pool %s on chain selector %d and remote chain selector %d: %w", poolAddress, src, dst, err)
+		}
+		defaultConfig := GetDefaultChainAgnosticTokenTransferFeeConfig(
+			src,
+			dst,
+		)
+
+		// Resolution strategy:
+		// (1) If on-chain config is enabled, merge it with the user's provided config (giving precedence to user's config)
+		// (2) Fall back to sensible defaults merged with user's provided config (giving precedence to user's config)
+		var requestedConfig TokenTransferFeeConfig
+		if onChainConfig.IsEnabled {
+			requestedConfig = partial.MergeWith(onChainConfig)
+		} else {
+			requestedConfig = partial.MergeWith(defaultConfig)
+		}
+
+		if !requestedConfig.IsEnabled && !onChainConfig.IsEnabled {
+			e.Logger.Infof("Skipping token transfer fee config for chain selector %d and remote chain selector %d since pool fee override is already disabled", src, dst)
+			continue
+		}
+
+		if requestedConfig == onChainConfig {
+			e.Logger.Infof("Skipping token transfer fee config for chain selector %d and remote chain selector %d since the desired config is the same as the current on-chain config", src, dst)
+			continue
+		}
+
+		settings[dst] = &requestedConfig
 	}
 
-	if !requestedConfig.IsEnabled && !onChainConfig.IsEnabled {
-		e.Logger.Infof("Skipping token transfer fee config for chain selector %d and remote chain selector %d since pool fee override is already disabled", src, dst)
-		return nil, nil, nil
-	}
-
-	if requestedConfig == onChainConfig {
-		e.Logger.Infof("Skipping token transfer fee config for chain selector %d and remote chain selector %d since the desired config is the same as the current on-chain config", src, dst)
+	if len(settings) == 0 {
 		return nil, nil, nil
 	}
 
@@ -766,107 +780,135 @@ func applyTokenTransferFeeConfigOnTokenPool(
 		SetTokenTransferFeeSequenceInput{
 			Selector: src,
 			Settings: map[string]map[uint64]*TokenTransferFeeConfig{
-				poolAddress: {
-					dst: &requestedConfig,
-				},
+				poolAddress: settings,
 			},
 		},
 	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to execute set token transfer fee sequence for chain selector %d and remote chain selector %d: %w", src, dst, err)
+		return nil, nil, fmt.Errorf("failed to execute set token transfer fee sequence for chain selector %d: %w", src, err)
 	}
 
 	return result.Output.BatchOps, result.ExecutionReports, nil
 }
 
-// ApplyTokenTransferFeeConfigOnFeeQuoter resolves and applies a token transfer fee configuration
-// for a src→dst lane on the chain's FeeQuoter. It takes the bundle/blockchains/datastore directly
-// so versioned sequences can call it without constructing a deployment.Environment.
+// ApplyTokenTransferFeeConfigOnFeeQuoter resolves and applies token transfer fee configs for the
+// given src→dst lanes on the chain's FeeQuoter. Writes are grouped by fee-quoter contract so each
+// contract is called once. It takes the bundle/blockchains/datastore directly so versioned
+// sequences can call it without constructing a deployment.Environment.
 func ApplyTokenTransferFeeConfigOnFeeQuoter(
 	b cldf_ops.Bundle,
 	chains cldf_chain.BlockChains,
 	ds datastore.DataStore,
-	src, dst uint64,
+	src uint64,
 	fullSrcTokenRef datastore.AddressRef,
-	partial PartialTokenTransferFeeConfig,
+	srcToDstFeeCfgs map[uint64]PartialTokenTransferFeeConfig,
 ) ([]mcms_types.BatchOperation, []cldf_ops.Report[any, any], error) {
-	onRampAdapter, _, feeAdapter, fqRef, err := fees.ResolveOnRampAndFeeQuoter(b, chains, ds, src, dst)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to resolve fee adapter for chain selector %d and remote chain selector %d: %w", src, dst, err)
-	}
 	tokAddress := fullSrcTokenRef.Address
 	if tokAddress == "" {
-		return nil, nil, fmt.Errorf("source token address is required to apply token transfer fee config for remote chain selector %d", dst)
+		return nil, nil, fmt.Errorf("source token address is required to apply token transfer fee config for chain selector %d", src)
 	}
 
-	// NOTE: the TokenTransferFeeConfig for token pools is V2-focused and
-	// does NOT have MaxFeeUSDCents fields. As a result we will reuse the
-	// existing value from the chain or fallback to a sensible default if
-	// it isn't set on chain. It can't be configured directly by the user
-	// at the moment, but realistically speaking this should not an issue
-	// since we've never had the need to modify it after we initially set
-	// it to MaxUint32.
-	onChainConfig, err := feeAdapter.GetOnchainTokenTransferFeeConfig(b, chains, fqRef, src, dst, fullSrcTokenRef.Address)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to get current on-chain token transfer fee config for chain selector %d and remote chain selector %d: %w", src, dst, err)
+	type feeQuoterGroup struct {
+		settings map[uint64]map[string]*fees.TokenTransferFeeArgs
+		adapter  fees.FeeAdapter
+		fqRef    datastore.AddressRef
 	}
+	groups := make(map[datastore.AddressRefKey]*feeQuoterGroup)
 
-	// The default depends on the OnRamp version, not the FeeQuoter version, so resolve it from the
-	// OnRamp adapter (a 2.0 OnRamp zeroes the FeeQuoter fee; a 1.x OnRamp keeps the 1.x lane default).
-	defaultConfig := onRampAdapter.GetDefaultTokenTransferFeeConfig(src, dst)
+	var order []datastore.AddressRefKey
+	for _, dst := range slices.Sorted(maps.Keys(srcToDstFeeCfgs)) {
+		partial := srcToDstFeeCfgs[dst]
 
-	// Resolution strategy:
-	// (1) If on-chain config is enabled, merge it with the user's provided config (giving precedence to user's config)
-	// (2) Fall back to sensible defaults merged with user's provided config (giving precedence to user's config)
-	var requestedConfig fees.TokenTransferFeeArgs
-	if onChainConfig.IsEnabled {
-		requestedConfig = fees.TokenTransferFeeArgs{
-			MinFeeUSDCents:    partial.DefaultFinalityFeeUSDCents.GetOrDefault(onChainConfig.MinFeeUSDCents),
-			DeciBps:           partial.DefaultFinalityTransferFeeBps.GetOrDefault(onChainConfig.DeciBps),
-			DestBytesOverhead: partial.DestBytesOverhead.GetOrDefault(onChainConfig.DestBytesOverhead),
-			DestGasOverhead:   partial.DestGasOverhead.GetOrDefault(onChainConfig.DestGasOverhead),
-			IsEnabled:         partial.IsEnabled.GetOrDefault(onChainConfig.IsEnabled),
-			MaxFeeUSDCents:    onChainConfig.MaxFeeUSDCents,
+		onRampAdapter, _, feeAdapter, fqRef, err := fees.ResolveOnRampAndFeeQuoter(b, chains, ds, src, dst)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to resolve fee adapter for chain selector %d and remote chain selector %d: %w", src, dst, err)
 		}
-	} else {
-		requestedConfig = fees.TokenTransferFeeArgs{
-			MinFeeUSDCents:    partial.DefaultFinalityFeeUSDCents.GetOrDefault(defaultConfig.MinFeeUSDCents),
-			DeciBps:           partial.DefaultFinalityTransferFeeBps.GetOrDefault(defaultConfig.DeciBps),
-			DestBytesOverhead: partial.DestBytesOverhead.GetOrDefault(defaultConfig.DestBytesOverhead),
-			DestGasOverhead:   partial.DestGasOverhead.GetOrDefault(defaultConfig.DestGasOverhead),
-			IsEnabled:         partial.IsEnabled.GetOrDefault(defaultConfig.IsEnabled),
-			MaxFeeUSDCents:    defaultConfig.MaxFeeUSDCents,
+
+		// NOTE: the TokenTransferFeeConfig for token pools is V2-focused and
+		// does NOT have MaxFeeUSDCents fields. As a result we will reuse the
+		// existing value from the chain or fallback to a sensible default if
+		// it isn't set on chain. It can't be configured directly by the user
+		// at the moment, but realistically speaking this should not an issue
+		// since we've never had the need to modify it after we initially set
+		// it to MaxUint32.
+		onChainConfig, err := feeAdapter.GetOnchainTokenTransferFeeConfig(b, chains, fqRef, src, dst, tokAddress)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to get current on-chain token transfer fee config for chain selector %d and remote chain selector %d: %w", src, dst, err)
 		}
+
+		// The default depends on the OnRamp version, not the FeeQuoter version, so resolve it from the
+		// OnRamp adapter (a 2.0 OnRamp zeroes the FeeQuoter fee; a 1.x OnRamp keeps the 1.x lane default).
+		defaultConfig := onRampAdapter.GetDefaultTokenTransferFeeConfig(src, dst)
+
+		// Resolution strategy:
+		// (1) If on-chain config is enabled, merge it with the user's provided config (giving precedence to user's config)
+		// (2) Fall back to sensible defaults merged with user's provided config (giving precedence to user's config)
+		var requestedConfig fees.TokenTransferFeeArgs
+		if onChainConfig.IsEnabled {
+			requestedConfig = fees.TokenTransferFeeArgs{
+				MinFeeUSDCents:    partial.DefaultFinalityFeeUSDCents.GetOrDefault(onChainConfig.MinFeeUSDCents),
+				DeciBps:           partial.DefaultFinalityTransferFeeBps.GetOrDefault(onChainConfig.DeciBps),
+				DestBytesOverhead: partial.DestBytesOverhead.GetOrDefault(onChainConfig.DestBytesOverhead),
+				DestGasOverhead:   partial.DestGasOverhead.GetOrDefault(onChainConfig.DestGasOverhead),
+				IsEnabled:         partial.IsEnabled.GetOrDefault(onChainConfig.IsEnabled),
+				MaxFeeUSDCents:    onChainConfig.MaxFeeUSDCents,
+			}
+		} else {
+			requestedConfig = fees.TokenTransferFeeArgs{
+				MinFeeUSDCents:    partial.DefaultFinalityFeeUSDCents.GetOrDefault(defaultConfig.MinFeeUSDCents),
+				DeciBps:           partial.DefaultFinalityTransferFeeBps.GetOrDefault(defaultConfig.DeciBps),
+				DestBytesOverhead: partial.DestBytesOverhead.GetOrDefault(defaultConfig.DestBytesOverhead),
+				DestGasOverhead:   partial.DestGasOverhead.GetOrDefault(defaultConfig.DestGasOverhead),
+				IsEnabled:         partial.IsEnabled.GetOrDefault(defaultConfig.IsEnabled),
+				MaxFeeUSDCents:    defaultConfig.MaxFeeUSDCents,
+			}
+		}
+
+		if !requestedConfig.IsEnabled && !onChainConfig.IsEnabled {
+			b.Logger.Infof("Skipping token transfer fee config for chain selector %d and remote chain selector %d since legacy lane fee config is already disabled", src, dst)
+			continue
+		}
+
+		if requestedConfig == onChainConfig {
+			b.Logger.Infof("Skipping token transfer fee config for chain selector %d and remote chain selector %d since the desired config is the same as the current on-chain config", src, dst)
+			continue
+		}
+
+		key := fqRef.Key()
+		group, ok := groups[key]
+		if !ok {
+			group = &feeQuoterGroup{
+				settings: make(map[uint64]map[string]*fees.TokenTransferFeeArgs),
+				adapter:  feeAdapter,
+				fqRef:    fqRef,
+			}
+			groups[key] = group
+			order = append(order, key)
+		}
+		group.settings[dst] = map[string]*fees.TokenTransferFeeArgs{tokAddress: &requestedConfig}
 	}
 
-	if !requestedConfig.IsEnabled && !onChainConfig.IsEnabled {
-		b.Logger.Infof("Skipping token transfer fee config for chain selector %d and remote chain selector %d since legacy lane fee config is already disabled", src, dst)
-		return nil, nil, nil
-	}
-
-	if requestedConfig == onChainConfig {
-		b.Logger.Infof("Skipping token transfer fee config for chain selector %d and remote chain selector %d since the desired config is the same as the current on-chain config", src, dst)
-		return nil, nil, nil
-	}
-
-	result, err := cldf_ops.ExecuteSequence(
-		b,
-		feeAdapter.SetTokenTransferFee(ds, fqRef),
-		chains,
-		fees.SetTokenTransferFeeSequenceInput{
-			Selector: src,
-			Settings: map[uint64]map[string]*fees.TokenTransferFeeArgs{
-				dst: {
-					fullSrcTokenRef.Address: &requestedConfig,
-				},
+	var batches []mcms_types.BatchOperation
+	var reports []cldf_ops.Report[any, any]
+	for _, key := range order {
+		group := groups[key]
+		result, err := cldf_ops.ExecuteSequence(
+			b,
+			group.adapter.SetTokenTransferFee(ds, group.fqRef),
+			chains,
+			fees.SetTokenTransferFeeSequenceInput{
+				Selector: src,
+				Settings: group.settings,
 			},
-		},
-	)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to execute set token transfer fee sequence for chain selector %d and remote chain selector %d: %w", src, dst, err)
+		)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to execute set token transfer fee sequence for chain selector %d: %w", src, err)
+		}
+		batches = append(batches, result.Output.BatchOps...)
+		reports = append(reports, result.ExecutionReports...)
 	}
 
-	return result.Output.BatchOps, result.ExecutionReports, nil
+	return batches, reports, nil
 }
 
 func convertRemoteChainConfig(

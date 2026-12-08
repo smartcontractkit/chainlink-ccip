@@ -85,21 +85,23 @@ var ConfigureNonCanonicalUSDCForLanes = cldf_ops.NewSequence(
 		// lane's fee config lives on the FeeQuoter. The v1.6.1 token pool configure path does
 		// not apply it, so apply it here on the FeeQuoter.
 		feeTokenRef := datastore.AddressRef{ChainSelector: input.ChainSelector, Address: input.USDCToken}
+		feeCfgByDst := make(map[uint64]tokens.PartialTokenTransferFeeConfig, len(input.RemoteChains))
 		for remoteChainSelector, remoteChainConfig := range input.RemoteChains {
-			if remoteChainConfig.TokenTransferFeeConfig == nil {
-				continue
+			if remoteChainConfig.TokenTransferFeeConfig != nil {
+				feeCfgByDst[remoteChainSelector] = *remoteChainConfig.TokenTransferFeeConfig
 			}
+		}
+		if len(feeCfgByDst) > 0 {
 			feeBatchOps, _, err := tokens.ApplyTokenTransferFeeConfigOnFeeQuoter(
 				b,
 				dep.BlockChains,
 				dep.DataStore,
 				input.ChainSelector,
-				remoteChainSelector,
 				feeTokenRef,
-				*remoteChainConfig.TokenTransferFeeConfig,
+				feeCfgByDst,
 			)
 			if err != nil {
-				return sequences.OnChainOutput{}, fmt.Errorf("failed to apply token transfer fee config for remote chain %d: %w", remoteChainSelector, err)
+				return sequences.OnChainOutput{}, fmt.Errorf("failed to apply token transfer fee configs for chain selector %d: %w", input.ChainSelector, err)
 			}
 			batchOps = append(batchOps, feeBatchOps...)
 		}
