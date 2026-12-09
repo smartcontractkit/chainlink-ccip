@@ -211,7 +211,6 @@ func assertAdapterDefaultsOnChain(
 	fqDefaults := adapter.GetDefaultFeeQuoterDestChainConfig(localSelector, remoteSelector, familySel)
 	remoteDefaults := adapter.GetDefaultRemoteChainConfig(localSelector, remoteSelector)
 	cvDefaults := adapter.GetDefaultCommitteeVerifierRemoteChainConfig()
-	finalityDefaults := adapter.GetDefaultFinalityConfig()
 
 	srcCfg, err := operations.ExecuteOperation(b, offramp.GetSourceChainConfig, evmChain, contract_utils.FunctionInput[uint64]{
 		ChainSelector: evmChain.Selector, Address: common.HexToAddress(local.offRamp), Args: remoteSelector,
@@ -295,7 +294,8 @@ func assertAdapterDefaultsOnChain(
 		ChainSelector: evmChain.Selector, Address: common.HexToAddress(local.committeeVerifier),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, finalityDefaults.Raw(), finalityCfg.Output)
+	// An omitted finality override does not write the finality config, so the deployed (zero) value stays.
+	assert.Equal(t, [4]uint8{}, finalityCfg.Output)
 
 	sigCfg, err := operations.ExecuteOperation(b, committee_verifier.GetSignatureConfig, evmChain, contract_utils.FunctionInput[uint64]{
 		ChainSelector: evmChain.Selector, Address: common.HexToAddress(local.committeeVerifier), Args: remoteSelector,
