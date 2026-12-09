@@ -11,6 +11,8 @@ import (
 	common_utils "github.com/smartcontractkit/chainlink-ccip/deployment/utils"
 	cldf_solana "github.com/smartcontractkit/chainlink-deployments-framework/chain/solana"
 	cldf_datastore "github.com/smartcontractkit/chainlink-deployments-framework/datastore"
+
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/governance"
 )
 
 func TestBuildMCMSBatchOperation_Golden(t *testing.T) {
@@ -92,6 +94,15 @@ func TestGovernanceConstants_Golden(t *testing.T) {
 	require.Equal(t, "BypasserAccessControllerAccount", string(BypasserAccessControllerAccount))
 	require.Equal(t, "SPLTokens", string(SPLTokens))
 	require.Equal(t, "SPL2022Tokens", string(SPL2022Tokens))
+}
+
+// governance redefines the instance ref types because it cannot import deployment/utils.
+func TestGovernanceRefTypesMatchCommonUtils(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, string(common_utils.RBACTimelock), string(governance.RBACTimelock))
+	require.Equal(t, string(common_utils.ProposerManyChainMultisig), string(governance.ProposerManyChainMultisig))
+	require.Equal(t, string(common_utils.CancellerManyChainMultisig), string(governance.CancellerManyChainMultisig))
+	require.Equal(t, string(common_utils.BypasserManyChainMultisig), string(governance.BypasserManyChainMultisig))
 }
 
 const goldenBatchOperation = `{"chainSelector":124615329519749607,"transactions":[{"contractType":"Router","tags":[],"to":"11111111111111111111111111111111","data":"AgAAAAUAAAAAAAAA","additionalFields":{"accounts":[{"PublicKey":"DoajfR5tK24xVw51fWcawUZWhAXD8yrBJVacc13neVQA","IsWritable":true,"IsSigner":false},{"PublicKey":"11111111111111111111111111111112","IsWritable":true,"IsSigner":false}],"value":0}},{"contractType":"Router","tags":[],"to":"11111111111111111111111111111111","data":"AgAAAAUAAAAAAAAA","additionalFields":{"accounts":[{"PublicKey":"DoajfR5tK24xVw51fWcawUZWhAXD8yrBJVacc13neVQA","IsWritable":true,"IsSigner":false},{"PublicKey":"11111111111111111111111111111112","IsWritable":true,"IsSigner":false}],"value":0}}]}`

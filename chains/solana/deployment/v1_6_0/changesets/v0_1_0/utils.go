@@ -18,9 +18,9 @@ import (
 
 	cldf "github.com/smartcontractkit/chainlink-deployments-framework/deployment"
 
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/governance"
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/shared"
 	solanastateview "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/shared/stateview/solana"
-	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/governance"
 )
 
 func ValidateMCMSConfigSolana(

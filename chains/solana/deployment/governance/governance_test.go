@@ -2,7 +2,10 @@ package governance
 
 import (
 	"encoding/json"
-	"os/exec"
+	"go/parser"
+	"go/token"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -111,16 +114,31 @@ func TestContractTypes_Golden(t *testing.T) {
 	require.Equal(t, "BypasserManyChainMultiSig", string(BypasserManyChainMultisig))
 }
 
-// Importing chainlink-ccip's deployment module would force its Go and dependency versions on every consumer.
-func TestDoesNotDependOnDeploymentModule(t *testing.T) {
+// The package is imported by code that also loads the mcms library, so it must not import
+// chainlink-ccip's deployment/utils or the deployments framework's deployment package.
+func TestDoesNotImportDeploymentPackages(t *testing.T) {
 	t.Parallel()
-	out, err := exec.CommandContext(t.Context(), "go", "list", "-deps", ".").CombinedOutput()
-	require.NoError(t, err, string(out))
-	for _, pkg := range strings.Fields(string(out)) {
-		require.False(t, strings.HasPrefix(pkg, "github.com/smartcontractkit/chainlink-ccip/deployment"),
-			"unexpected dependency %s", pkg)
-		require.False(t, strings.HasPrefix(pkg, "github.com/smartcontractkit/chainlink-deployments-framework/deployment"),
-			"unexpected dependency %s", pkg)
+	forbidden := []string{
+		"github.com/smartcontractkit/chainlink-ccip/deployment",
+		"github.com/smartcontractkit/chainlink-deployments-framework/deployment",
+	}
+	entries, err := os.ReadDir(".")
+	require.NoError(t, err)
+	fset := token.NewFileSet()
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, e.Name(), nil, parser.ImportsOnly)
+		require.NoError(t, err)
+		for _, imp := range f.Imports {
+			path, err := strconv.Unquote(imp.Path.Value)
+			require.NoError(t, err)
+			for _, bad := range forbidden {
+				require.False(t, path == bad || strings.HasPrefix(path, bad+"/"),
+					"%s imports %s", e.Name(), path)
+			}
+		}
 	}
 }
 

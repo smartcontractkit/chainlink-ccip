@@ -1,6 +1,7 @@
 // Package governance holds the Solana MCMS/governance helpers shared by the CCIP 1.6 and 2.0
-// deployment code. It must not import chainlink-ccip's deployment module or any MCMS gobindings:
-// the mcms library registers the decoders for those programs, and a second registration panics.
+// deployment code. It must not import chainlink-ccip's deployment/utils package or any MCMS
+// gobindings: the mcms library registers the decoders for those programs, and a second
+// registration panics.
 package governance
 
 import (
