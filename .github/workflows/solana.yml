@@ -226,13 +226,15 @@ jobs:
           rm -rf target/idl target/types &&\
           anchor build"
 
-          go install github.com/gagliardetto/anchor-go@v0.2.3
+          # anchor-go's generated output depends on the Go toolchain it is built with; pin it to
+          # the toolchain the committed bindings were generated with so the artifact check is stable.
+          GOTOOLCHAIN=go1.25.7 go install github.com/gagliardetto/anchor-go@v0.2.3
           ./scripts/anchor-go-gen.sh
           make format
           git diff --exit-code
       - name: Install linter
         run: |
-          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v2.4.0
+          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin v2.15.0
       - name: Run linter
         run: make lint-go
       - name: Print lint report artifact
