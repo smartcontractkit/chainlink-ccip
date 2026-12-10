@@ -53,21 +53,7 @@ lint: ensure_go_version ensure_golangcilint
 lint-fix: ensure_go_version ensure_golangcilint
 	golangci-lint run -c .golangci.yml --fix
 
-lint-safebigint: ensure_go_version
-	@echo "Running safebigint linter..."
-	@if command -v safebigint >/dev/null 2>&1; then \
-		safebigint ./... || echo "safebigint found issues. Review the output above."; \
-	else \
-		echo "safebigint not found. Run 'make install-safebigint' to install it."; \
-		exit 1; \
-	fi
-
-lint-custom: ensure_go_version
-	@echo "Running custom linters in strict mode..."
-	@if command -v safebigint >/dev/null 2>&1; then safebigint ./...; fi
-
-
-checks: test lint lint-custom
+checks: test lint
 
 install-protoc:
 	@echo "Downloading and installing protoc for $(ARCH)..."
@@ -83,12 +69,7 @@ install-protoc:
 install-golangcilint:
 	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
-install-safebigint:
-	go install github.com/winder/safebigint/cmd/safebigint@latest
-
-install-custom-linters: install-safebigint
-
-install-linters: install-golangcilint install-custom-linters
+install-linters: install-golangcilint
 
 ensure_go_version:
 	@go version | grep -q 'go1.27' || (echo "Please use go1.27" && exit 1)

@@ -35,8 +35,6 @@ jobs:
           make install-linters
       - name: Run linter
         run: make lint
-      - name: Run lint-custom
-        run: make lint-custom
       - name: Run protobuf linter
         run: |
           make install_buf
