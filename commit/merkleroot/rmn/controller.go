@@ -1177,7 +1177,7 @@ func (c *controller) parseResponse(
 
 func randomShuffle[T any](s []T) []T {
 	ret := make([]T, len(s))
-	for i, randIndex := range rand.Perm(len(s)) {
+	for i, randIndex := range rand.Perm(len(s)) { //nolint:gosec // randomizes request ordering only
 		ret[i] = s[randIndex]
 	}
 	return ret

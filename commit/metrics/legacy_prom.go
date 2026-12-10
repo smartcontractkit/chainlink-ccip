@@ -8,6 +8,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
+const (
+	chainFamilyLabel = "chainFamily"
+	chainIDLabel     = "chainID"
+)
+
 // TODO: consider removing these metrics entirely in a follow-up.
 var (
 	rmnLatencyBucketsMilliseconds = []float64{
@@ -18,7 +23,7 @@ var (
 			Name: "ccip_commit_processor_output_sizes",
 			Help: "This metric tracks the number of different items in the commit processor",
 		},
-		[]string{"chainFamily", "chainID", "processor", "method", "type"},
+		[]string{chainFamilyLabel, chainIDLabel, "processor", "method", "type"},
 	)
 	promProcessorLatencyHistogram = promauto.NewHistogramVec(
 		prometheus.HistogramOpts{
@@ -38,21 +43,21 @@ var (
 				float64(20 * time.Second),
 			},
 		},
-		[]string{"chainFamily", "chainID", "processor", "method"},
+		[]string{chainFamilyLabel, chainIDLabel, "processor", "method"},
 	)
 	promProcessorErrors = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "ccip_commit_processor_errors",
 			Help: "This metric tracks the number of errors in the commit processor observation",
 		},
-		[]string{"chainFamily", "chainID", "processor", "method"},
+		[]string{chainFamilyLabel, chainIDLabel, "processor", "method"},
 	)
 	promSequenceNumbers = promauto.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "ccip_commit_max_sequence_number",
 			Help: "This metric tracks the max sequence number observed by the commit processor",
 		},
-		[]string{"chainFamily", "chainID", "sourceChainFamily", "sourceChain",
+		[]string{chainFamilyLabel, chainIDLabel, "sourceChainFamily", "sourceChain",
 			"method", "source_network_name", "dest_network_name"},
 	)
 	promMerkleProcessorRmnReportLatency = promauto.NewHistogramVec(
@@ -61,7 +66,7 @@ var (
 			Help:    "This metric tracks the client-observed latency of building an full RMN report with signatures",
 			Buckets: rmnLatencyBucketsMilliseconds,
 		},
-		[]string{"chainID", "success"},
+		[]string{chainIDLabel, "success"},
 	)
 	promRmnControllerRmnRequestLatency = promauto.NewHistogramVec(
 		prometheus.HistogramOpts{

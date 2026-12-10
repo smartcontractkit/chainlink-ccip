@@ -1,0 +1,14 @@
+# pnpm settings live here as of pnpm 12 (the "pnpm" field in package.json is no longer read).
+
+# Supply-chain protection: don't resolve package versions published less than 7 days ago
+# (value is in minutes).
+minimumReleaseAge: 10080
+
+# Scoped overrides bump the vulnerable transitive deps of solhint without touching
+# unrelated older trees (e.g. glob@7 / brace-expansion@1 used elsewhere).
+overrides:
+  glob@^13: 14.0.6
+  brace-expansion@^5: 5.0.13
+  fast-uri@^3: 3.1.9
+  js-yaml@^4: 4.3.2
+  lodash@^4: 4.18.1

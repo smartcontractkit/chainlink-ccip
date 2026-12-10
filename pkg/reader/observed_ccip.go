@@ -22,8 +22,10 @@ import (
 )
 
 const (
-	execCostLabel = "execCost"
-	dataCostLabel = "daCost"
+	chainFamilyLabel = "chainFamily"
+	chainIDLabel     = "chainID"
+	execCostLabel    = "execCost"
+	dataCostLabel    = "daCost"
 )
 
 var (
@@ -32,7 +34,7 @@ var (
 			Name: "ccip_reader_chain_fee_components",
 			Help: "This metric tracks the chain fee components for a given chain",
 		},
-		[]string{"chainFamily", "chainID", "feeType"},
+		[]string{chainFamilyLabel, chainIDLabel, "feeType"},
 	)
 	PromQueryHistogram = promauto.NewHistogramVec(
 		prometheus.HistogramOpts{
@@ -55,14 +57,14 @@ var (
 				float64(30 * time.Second),
 			},
 		},
-		[]string{"chainFamily", "chainID", "query"},
+		[]string{chainFamilyLabel, chainIDLabel, "query"},
 	)
 	PromDataSetSizeGauge = promauto.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "ccip_reader_data_set_size",
 			Help: "This metric tracks the size of the data returned by the CCIP reader queries",
 		},
-		[]string{"chainFamily", "chainID", "query"},
+		[]string{chainFamilyLabel, chainIDLabel, "query"},
 	)
 )
 
