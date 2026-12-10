@@ -23,13 +23,18 @@ import (
 	"github.com/smartcontractkit/chainlink-ccip/internal/plugintypes"
 )
 
+const (
+	chainFamilyLabel = "chainFamily"
+	chainIDLabel     = "chainID"
+)
+
 var (
 	PromExecOutputCounter = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "ccip_exec_output_sizes",
 			Help: "This metric tracks the number of different items in the exec plugin",
 		},
-		[]string{"chainFamily", "chainID", "method", "state", "type"},
+		[]string{chainFamilyLabel, chainIDLabel, "method", "state", "type"},
 	)
 	PromExecLatencyHistogram = promauto.NewHistogramVec(
 		prometheus.HistogramOpts{
@@ -49,14 +54,14 @@ var (
 				float64(20 * time.Second),
 			},
 		},
-		[]string{"chainFamily", "chainID", "method", "state"},
+		[]string{chainFamilyLabel, chainIDLabel, "method", "state"},
 	)
 	PromExecErrors = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "ccip_exec_errors",
 			Help: "This metric tracks the number of errors in the exec plugin",
 		},
-		[]string{"chainFamily", "chainID", "method", "state"},
+		[]string{chainFamilyLabel, chainIDLabel, "method", "state"},
 	)
 	PromExecProcessorLatencyHistogram = promauto.NewHistogramVec(
 		prometheus.HistogramOpts{
@@ -76,21 +81,21 @@ var (
 				float64(20 * time.Second),
 			},
 		},
-		[]string{"chainFamily", "chainID", "processor", "method"},
+		[]string{chainFamilyLabel, chainIDLabel, "processor", "method"},
 	)
 	PromExecProcessorErrors = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "ccip_exec_processor_errors",
 			Help: "This metric tracks the number of errors in the exec plugin processor",
 		},
-		[]string{"chainFamily", "chainID", "processor", "method"},
+		[]string{chainFamilyLabel, chainIDLabel, "processor", "method"},
 	)
 	PromSequenceNumbers = promauto.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Name: "ccip_exec_max_sequence_number",
 			Help: "This metric tracks the max sequence number observed by the commit processor",
 		},
-		[]string{"chainFamily", "chainID", "sourceChainFamily", "sourceChain",
+		[]string{chainFamilyLabel, chainIDLabel, "sourceChainFamily", "sourceChain",
 			"method", "source_network_name", "dest_network_name"},
 	)
 	PromExecLatestRoundID = promauto.NewGaugeVec(prometheus.GaugeOpts{
@@ -241,8 +246,8 @@ func (p *PromReporter) TrackLatency(
 			WithLabelValues(p.chainFamily, p.chainID, method, string(state)).
 			Inc()
 		p.bhExecErrors.Add(context.Background(), 1, metric.WithAttributes(
-			attribute.String("chainFamily", p.chainFamily),
-			attribute.String("chainID", p.chainID),
+			attribute.String(chainFamilyLabel, p.chainFamily),
+			attribute.String(chainIDLabel, p.chainID),
 			attribute.String("method", method),
 			attribute.String("state", string(state)),
 		))
@@ -251,8 +256,8 @@ func (p *PromReporter) TrackLatency(
 	p.latencyHistogram.WithLabelValues(p.chainFamily, p.chainID, method, string(state)).
 		Observe(float64(latency))
 	p.bhLatencyHistogram.Record(context.Background(), int64(latency), metric.WithAttributes(
-		attribute.String("chainFamily", p.chainFamily),
-		attribute.String("chainID", p.chainID),
+		attribute.String(chainFamilyLabel, p.chainFamily),
+		attribute.String(chainIDLabel, p.chainID),
 		attribute.String("method", method),
 		attribute.String("state", string(state))))
 }
@@ -274,8 +279,8 @@ func (p *PromReporter) TrackProcessorLatency(
 		WithLabelValues(p.chainFamily, p.chainID, processor, method).
 		Observe(float64(latency))
 	p.bhProcessorLatencyHistogram.Record(context.Background(), int64(latency), metric.WithAttributes(
-		attribute.String("chainFamily", p.chainFamily),
-		attribute.String("chainID", p.chainID),
+		attribute.String(chainFamilyLabel, p.chainFamily),
+		attribute.String(chainIDLabel, p.chainID),
 		attribute.String("processor", processor),
 		attribute.String("method", method),
 	))
@@ -297,12 +302,12 @@ func (p *PromReporter) trackLatestRoundID(
 	}
 	sourceName, err := libs.GetNameFromIDAndFamily(sourceChainID, sourceFamily)
 	if err != nil {
-		p.lggr.Errorw("failed to get chain name from ID and family", "chainID",
+		p.lggr.Errorw("failed to get chain name from ID and family", chainIDLabel,
 			sourceChainID, "family", sourceFamily, "err", err)
 	}
 	destName, err := libs.GetNameFromIDAndFamily(p.chainID, p.chainFamily)
 	if err != nil {
-		p.lggr.Errorw("failed to get chain name from ID and family", "chainID",
+		p.lggr.Errorw("failed to get chain name from ID and family", chainIDLabel,
 			p.chainID, "family", p.chainFamily, "err", err)
 	}
 	p.latestRoundID.WithLabelValues(sourceName, destName, method).Set(float64(latestRoundID))
@@ -329,12 +334,12 @@ func (p *PromReporter) trackMaxSequenceNumber(
 	}
 	sourceName, err := libs.GetNameFromIDAndFamily(sourceChainID, sourceFamily)
 	if err != nil {
-		p.lggr.Errorw("failed to get chain name from ID and family", "chainID",
+		p.lggr.Errorw("failed to get chain name from ID and family", chainIDLabel,
 			sourceChainID, "family", sourceFamily, "err", err)
 	}
 	destName, err := libs.GetNameFromIDAndFamily(p.chainID, p.chainFamily)
 	if err != nil {
-		p.lggr.Errorw("failed to get chain name from ID and family", "chainID",
+		p.lggr.Errorw("failed to get chain name from ID and family", chainIDLabel,
 			p.chainID, "family", p.chainFamily, "err", err)
 	}
 
@@ -342,8 +347,8 @@ func (p *PromReporter) trackMaxSequenceNumber(
 		WithLabelValues(p.chainFamily, p.chainID, sourceFamily, sourceChainID, method, sourceName, destName).
 		Set(float64(maxSeqNr))
 	p.bhSequenceNumbers.Record(context.Background(), int64(maxSeqNr), metric.WithAttributes(
-		attribute.String("chainFamily", p.chainFamily),
-		attribute.String("chainID", p.chainID),
+		attribute.String(chainFamilyLabel, p.chainFamily),
+		attribute.String(chainIDLabel, p.chainID),
 		attribute.String("sourceChainFamily", sourceFamily),
 		attribute.String("sourceChainID", sourceChainID),
 		attribute.String("method", method),
@@ -373,8 +378,8 @@ func (p *PromReporter) trackOutputStats(
 			WithLabelValues(p.chainFamily, p.chainID, method, stringState, key).
 			Add(float64(val))
 		p.bhOutputDetailsCounter.Add(context.Background(), int64(val), metric.WithAttributes(
-			attribute.String("chainFamily", p.chainFamily),
-			attribute.String("chainID", p.chainID),
+			attribute.String(chainFamilyLabel, p.chainFamily),
+			attribute.String(chainIDLabel, p.chainID),
 			attribute.String("method", method),
 			attribute.String("state", stringState),
 			attribute.String("type", key),
