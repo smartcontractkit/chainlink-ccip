@@ -32,9 +32,10 @@ type FeeResolver interface {
 // FeeAdapter defines the interface for fee adapters.
 //
 // NOTE: GetDefaultTokenTransferFeeConfig returns the default token transfer fee for this adapter's CCIP
-// version. On a 2.0 OnRamp the lane's token network fee carries the charge, so the 2.0 adapter returns
-// a zero FeeQuoter fee; on a 1.x OnRamp there is no token network fee, so it returns the shared 1.x lane
-// default. Callers must invoke this on the adapter resolved from the OnRamp version, not the FeeQuoter
+// version, encoding that version's fee model. EVM's 2.0 adapter returns a zero FeeQuoter fee because the
+// OnRamp's token network fee carries the charge; Solana's 2.0 adapter returns the 1.x lane default because
+// its FeeQuoter fee stacks with the network fee and the 1.6 send path stays open on the same per-token
+// config. Callers must invoke this on the adapter resolved from the OnRamp version, not the FeeQuoter
 // version: on a mixed lane (e.g. 1.6 OnRamp + 2.0 FeeQuoter) those differ and only the OnRamp adapter
 // gives the correct answer.
 type FeeAdapter interface {
@@ -96,16 +97,17 @@ func newFeeAdapterRegistry() *FeeAdapterRegistry {
 	}
 }
 
-// RegisterFeeResolver registers a new resolver.
+// RegisterFeeResolver registers a resolver and panics if the chain family already has one.
 func (r *FeeAdapterRegistry) RegisterFeeResolver(chainFamily string, resolver FeeResolver) {
 	id := newFeeResolverID(chainFamily)
 
 	r.muResolvers.Lock()
 	defer r.muResolvers.Unlock()
 
-	if _, exists := r.resolvers[id]; !exists {
-		r.resolvers[id] = resolver
+	if existing, exists := r.resolvers[id]; exists {
+		panic(fmt.Errorf("fee resolver for chain family %q already registered: existing %T, attempted %T", chainFamily, existing, resolver))
 	}
+	r.resolvers[id] = resolver
 }
 
 // RegisterFeeAdapter registers a new adapter.
