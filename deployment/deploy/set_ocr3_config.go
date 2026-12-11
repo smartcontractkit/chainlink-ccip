@@ -34,5 +34,7 @@ type SetOCR3ConfigArgs struct {
 	HomeChainSel    uint64
 	RemoteChainSels []uint64
 	ConfigType      utils.ConfigType
-	MCMS            mcms.Input
+	// PluginTypes limits the update to these OCR plugins. Empty means both commit and exec.
+	PluginTypes []ccipocr3.PluginType
+	MCMS        mcms.Input
 }

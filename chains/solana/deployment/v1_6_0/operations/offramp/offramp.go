@@ -3,7 +3,9 @@ package offramp
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/Masterminds/semver/v3"
@@ -298,7 +300,14 @@ var SetOcr3 = operations.NewOperation(
 		batches := make([]types.BatchOperation, 0)
 		offRampConfigPDA, _, _ := state.FindOfframpConfigPDA(input.OffRamp)
 		offRampStatePDA, _, _ := state.FindOfframpStatePDA(input.OffRamp)
-		for _, arg := range input.SetOCR3ConfigInput.Configs {
+		var configAccount ccip_offramp.Config
+		if err := chain.GetAccountDataBorshInto(b.GetContext(), offRampConfigPDA, &configAccount); err != nil {
+			return sequences.OnChainOutput{}, fmt.Errorf("failed to read OffRamp config: %w", err)
+		}
+		// Commit before exec, so the same input always builds the same proposal.
+		pluginTypes := slices.Sorted(maps.Keys(input.SetOCR3ConfigInput.Configs))
+		for _, pluginType := range pluginTypes {
+			arg := input.SetOCR3ConfigInput.Configs[pluginType]
 			var ocrType ccip_offramp.OcrPluginType
 			switch arg.PluginType {
 			case ccipocr3.PluginTypeCCIPCommit:
@@ -322,6 +331,10 @@ var SetOcr3 = operations.NewOperation(
 			for _, transmitter := range arg.Transmitters {
 				solanaTransmitter := solana.PublicKeyFromBytes(transmitter)
 				transmitterAddresses = append(transmitterAddresses, solanaTransmitter)
+			}
+			if isOcr3ConfigSet(configAccount.Ocr3[ocrType], arg, signerAddresses, transmitterAddresses) {
+				b.Logger.Infof("OCR3 config for plugin %s already set on OffRamp %s, skipping", arg.PluginType.String(), input.OffRamp.String())
+				continue
 			}
 
 			instruction, err := ccip_offramp.NewSetOcrConfigInstruction(
@@ -362,6 +375,45 @@ var SetOcr3 = operations.NewOperation(
 		return sequences.OnChainOutput{BatchOps: batches}, nil
 	},
 )
+
+// isOcr3ConfigSet reports whether the OffRamp already holds the given config. Signers are only
+// stored for a plugin that verifies signatures.
+func isOcr3ConfigSet(current ccip_offramp.Ocr3Config, want deployops.OCR3ConfigArgs, signers [][20]byte, transmitters []solana.PublicKey) bool {
+	if current.ConfigInfo.ConfigDigest != want.ConfigDigest ||
+		current.ConfigInfo.F != want.F ||
+		current.ConfigInfo.IsSignatureVerificationEnabled != btoi(want.IsSignatureVerificationEnabled) {
+		return false
+	}
+	if want.IsSignatureVerificationEnabled && !sameOracles(current.Signers[:], signers) {
+		return false
+	}
+	transmitterKeys := make([][32]byte, len(transmitters))
+	for i, transmitter := range transmitters {
+		transmitterKeys[i] = transmitter
+	}
+	return sameOracles(current.Transmitters[:], transmitterKeys)
+}
+
+// sameOracles compares the oracles stored in an OffRamp config with the wanted ones. The program
+// stores them sorted in a fixed-size array padded with zero values, so the order is ignored.
+func sameOracles[T comparable](stored []T, want []T) bool {
+	var zero T
+	storedSet := make(map[T]struct{}, len(stored))
+	for _, oracle := range stored {
+		if oracle != zero {
+			storedSet[oracle] = struct{}{}
+		}
+	}
+	if len(storedSet) != len(want) {
+		return false
+	}
+	for _, oracle := range want {
+		if _, ok := storedSet[oracle]; !ok {
+			return false
+		}
+	}
+	return true
+}
 
 var TransferOwnership = operations.NewOperation(
 	"off-ramp:transfer-ownership",
