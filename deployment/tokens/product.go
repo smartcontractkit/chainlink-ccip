@@ -863,6 +863,25 @@ func (r *TokenAdapterRegistry) RegisterTokenAdapter(chainFamily string, version 
 	}
 }
 
+// ResetTokenAdaptersForTest clears the registered token adapters and their version lists. It is meant
+// for tests that must inject mocks without leaking them into the rest of the test binary.
+func (r *TokenAdapterRegistry) ResetTokenAdaptersForTest() {
+	r.tokenAdapterMu.Lock()
+	defer r.tokenAdapterMu.Unlock()
+	r.tokenAdapterReg = make(map[tokenAdapterID]TokenAdapter)
+	r.tokenAdapterVersions = make(map[string][]*semver.Version)
+}
+
+// ResetTokenAdminRegistryRegistriesForTest clears the registered TokenAdminRegistry readers and
+// managers. It is meant for tests that must inject mocks without leaking them into the rest of the
+// test binary.
+func (r *TokenAdapterRegistry) ResetTokenAdminRegistryRegistriesForTest() {
+	r.tokenAdminRegistryMu.Lock()
+	defer r.tokenAdminRegistryMu.Unlock()
+	r.tokenAdminRegistryReaderReg = make(map[string]TokenAdminRegistryReader)
+	r.tokenAdminRegistryManagerReg = make(map[string]TokenAdminRegistryManager)
+}
+
 // GetTokenAdapter retrieves a registered TokenAdapter for the given chain family and version.
 // The boolean return value indicates whether an adapter was found.
 // Returns (nil, false) if version is nil to avoid panics when token config has no version set.
