@@ -113,6 +113,36 @@ func TestDeployCREATE2Factory_NonceNotZero(t *testing.T) {
 	require.Equal(t, chainSel, addrs2[0].ChainSelector, "Chain selector should match")
 }
 
+func TestDeployCREATE2Factory_ExistingDatastoreRef(t *testing.T) {
+	chainSel := uint64(5009297550715157269)
+
+	e, err := environment.New(t.Context(),
+		environment.WithEVMSimulated(t, []uint64{chainSel}),
+	)
+	require.NoError(t, err, "Failed to create test environment")
+
+	existing := datastore.AddressRef{
+		ChainSelector: chainSel,
+		Type:          datastore.ContractType(create2_factory_ops.ContractType),
+		Version:       create2_factory_ops.Version,
+		Address:       common.HexToAddress("0x1234567890123456789012345678901234567890").Hex(),
+	}
+	ds := datastore.NewMemoryDataStore()
+	require.NoError(t, ds.Addresses().Add(existing))
+	e.DataStore = ds.Seal()
+
+	out, err := create2_factory.DeployCREATE2Factory.Apply(*e, create2_factory.DeployCREATE2FactoryCfg{
+		ChainSel: chainSel,
+	})
+	require.NoError(t, err, "Should reuse the existing factory ref")
+	require.Empty(t, out.Reports, "Should not deploy when the factory is already in the datastore")
+
+	addrs, err := out.DataStore.Addresses().Fetch()
+	require.NoError(t, err, "Failed to fetch addresses from datastore")
+	require.Len(t, addrs, 1, "Should return the existing factory ref")
+	require.Equal(t, existing, addrs[0], "Should return the existing factory ref unchanged")
+}
+
 func TestDeployCREATE2Factory_VerifyPreconditions(t *testing.T) {
 	chainSel := chainsel.ETHEREUM_MAINNET.Selector
 	e, err := environment.New(t.Context(),
