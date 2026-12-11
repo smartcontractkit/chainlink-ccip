@@ -402,7 +402,8 @@ contract cctp_e2e is OnRampSetup, RouterFixture {
     s_destCCTPSetup.verifier.setDomains(sourceDomainArgs);
 
     // Configure Circle's canonical mapping so the source chain's burnToken resolves to the destination USDC token.
-    s_destCCTPSetup.tokenMessenger.i_tokenMinter()
+    s_destCCTPSetup.tokenMessenger
+      .i_tokenMinter()
       .setLocalToken(
         SOURCE_DOMAIN, bytes32(abi.encode(address(s_sourceCCTPSetup.token))), address(s_destCCTPSetup.token)
       );

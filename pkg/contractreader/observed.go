@@ -15,6 +15,11 @@ import (
 	"github.com/smartcontractkit/chainlink-common/pkg/types/query/primitives"
 )
 
+const (
+	chainFamilyLabel = "chainFamily"
+	chainIDLabel     = "chainID"
+)
+
 var (
 	buckets = []float64{
 		float64(10 * time.Millisecond),
@@ -36,7 +41,7 @@ var (
 			Help:    "The amount of time elapsed during the ChainReader's GetLatestValue execution",
 			Buckets: buckets,
 		},
-		[]string{"chainFamily", "chainID", "contract", "method"},
+		[]string{chainFamilyLabel, chainIDLabel, "contract", "method"},
 	)
 	CrBatchRequestsDurations = promauto.NewHistogramVec(
 		prometheus.HistogramOpts{
@@ -44,21 +49,21 @@ var (
 			Help:    "The amount of time elapsed during the ChainReader's BatchGetLatestValues execution",
 			Buckets: buckets,
 		},
-		[]string{"chainFamily", "chainID"},
+		[]string{chainFamilyLabel, chainIDLabel},
 	)
 	CrBatchSizes = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "contract_reader_batch_request_size",
 			Help: "The size of the batch request",
 		},
-		[]string{"chainFamily", "chainID"},
+		[]string{chainFamilyLabel, chainIDLabel},
 	)
 	CrErrors = promauto.NewCounterVec(
 		prometheus.CounterOpts{
 			Name: "contract_reader_errors",
 			Help: "The number of errors that occurred during the ChainReader's execution",
 		},
-		[]string{"chainFamily", "chainID", "function", "contract"},
+		[]string{chainFamilyLabel, chainIDLabel, "function", "contract"},
 	)
 )
 
@@ -115,8 +120,8 @@ func (o *Observed) GetLatestValue(
 
 	o.maybeTrackErrors(err, "GetLatestValue", contract+"-"+function)
 	o.lggr.Debugw("Observed GetLatestValue",
-		"chainFamily", o.chainFamily,
-		"chainID", o.chainID,
+		chainFamilyLabel, o.chainFamily,
+		chainIDLabel, o.chainID,
 		"contract", contract,
 		"function", function,
 		"readIdentifier", readIdentifier,
@@ -143,8 +148,8 @@ func (o *Observed) BatchGetLatestValues(
 
 	o.maybeTrackErrors(err, "BatchGetLatestValues", "")
 	o.lggr.Debugw("Observed BatchGetLatestValues",
-		"chainFamily", o.chainFamily,
-		"chainID", o.chainID,
+		chainFamilyLabel, o.chainFamily,
+		chainIDLabel, o.chainID,
 		"millis", duration.Milliseconds(),
 		"size", len(request),
 		"contracts", slices.Collect(maps.Keys(request)),
