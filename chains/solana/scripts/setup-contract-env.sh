@@ -3,6 +3,9 @@ set -euo pipefail
 
 ANCHOR_VERSION="0.29.0"
 SOLANA_VERSION="1.17.25"
+# Agave release for the sBPFv3 rebuild and for the Go tests (they need a solana-test-validator
+# from Agave 4.2 or later). Keep it equal to SOLANA_TEST_VERSION in the Makefile.
+SOLANA_TEST_VERSION="4.3.2"
 RUST_VERSION="1.72.1"
 ANCHOR_GO_VERSION="v0.2.3"
 
@@ -61,6 +64,20 @@ else
     info "Anchor ${ANCHOR_VERSION} already active."
 fi
 
+# ─── Agave release for sBPFv3 builds and tests ──────────────────────────────────
+
+# Installed before the Solana CLI below on purpose: the installer makes the release it
+# installs the active one, and the next section switches back to ${SOLANA_VERSION}, which
+# `anchor build` needs. The Makefile uses this release through its full path.
+SOLANA_TEST_BIN="$HOME/.local/share/solana/install/releases/${SOLANA_TEST_VERSION}/solana-release/bin"
+if [[ ! -x "$SOLANA_TEST_BIN/solana-test-validator" ]]; then
+    info "Installing Agave ${SOLANA_TEST_VERSION} for sBPFv3 builds and tests..."
+    sh -c "$(curl -sSfL https://release.anza.xyz/v${SOLANA_TEST_VERSION}/install)"
+    export PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"
+else
+    info "Agave ${SOLANA_TEST_VERSION} already installed."
+fi
+
 # ─── Solana CLI ──────────────────────────────────────────────────────────────────
 
 CURRENT_SOLANA=$(solana --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo "none")
@@ -101,6 +118,7 @@ echo ""
 info "Environment setup complete. Versions:"
 echo "  anchor : $(anchor --version 2>/dev/null)"
 echo "  solana : $(solana --version 2>/dev/null)"
+echo "  agave  : $("$SOLANA_TEST_BIN/solana-test-validator" --version 2>/dev/null) (sBPFv3 builds and tests)"
 echo "  rustc  : $(rustc --version 2>/dev/null)"
 echo "  go     : $(go version 2>/dev/null)"
 echo ""
