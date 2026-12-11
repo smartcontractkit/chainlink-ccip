@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/BurntSushi/toml"
 	chainsel "github.com/smartcontractkit/chain-selectors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -94,6 +95,17 @@ func TestEnvironmentTopologyValidateForEnvironment_ProductionMinimumNOPs(t *test
 			assert.Contains(t, err.Error(), tt.wantErr)
 		})
 	}
+}
+
+func TestExecutorPoolConfig_SourceOnlyChainsTOML(t *testing.T) {
+	var topology EnvironmentTopology
+	err := toml.Unmarshal([]byte(`
+[executor_pools.default]
+source_only_chains = ["9268731218649498074"]
+`), &topology)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{"9268731218649498074"}, topology.ExecutorPools["default"].SourceOnlyChains)
 }
 
 func TestEnvironmentTopologyValidate_NilNOPTopology(t *testing.T) {

@@ -124,6 +124,7 @@ type AggregatorConfig struct {
 // ExecutorPoolConfig defines executor pool membership and configuration.
 // Per-chain NOPs and execution interval are defined in ChainConfigs.
 type ExecutorPoolConfig struct {
+	SourceOnlyChains  []string                           `toml:"source_only_chains"`
 	ChainConfigs      map[string]ChainExecutorPoolConfig `toml:"chain_configs"`
 	IndexerQueryLimit uint64                             `toml:"indexer_query_limit"`
 	BackoffDuration   time.Duration                      `toml:"backoff_duration"`
