@@ -10,7 +10,7 @@ contract ERC20LockBox_withdraw is ERC20LockBoxSetup {
     uint256 amount
   ) public {
     vm.assume(amount != 0);
-    amount = bound(amount, 1, type(uint256).max / 2);
+    amount = bound(amount, 1, INITIAL_BALANCE);
 
     _depositTokens(amount);
 
