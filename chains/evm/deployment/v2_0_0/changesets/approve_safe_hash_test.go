@@ -286,6 +286,12 @@ func TestApproveSafeHash_Verify(t *testing.T) {
 		}
 	}
 	valid := changesets.SafeHashApproval{ChainSelector: safeTestChainSel, SafeAddress: safeAddr, SafeTxHash: safeTestHash}
+	withAction := func(action mcms_types.TimelockAction) cs_changesets.WithMCMS[changesets.ApproveSafeHashCfg] {
+		in := withEntries(valid)
+		in.MCMS.TimelockAction = action
+
+		return in
+	}
 
 	tests := []struct {
 		name string
@@ -310,6 +316,8 @@ func TestApproveSafeHash_Verify(t *testing.T) {
 			want: "zero Safe transaction hash",
 		},
 		{name: "duplicate entry", in: withEntries(valid, valid), want: "duplicate entry"},
+		{name: "cancel action", in: withAction(mcms_types.TimelockActionCancel), want: "cancel is not supported"},
+		{name: "bypass action", in: withAction(mcms_types.TimelockActionBypass)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

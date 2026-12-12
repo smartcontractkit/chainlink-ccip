@@ -38,6 +38,12 @@ type ApproveSafeHashCfg struct {
 // The changeset rejects a Safe that does not list the timelock as an owner, because approveHash would revert.
 // It skips a hash that the timelock already approved, so a rerun proposes only what is missing.
 // An approval cannot be revoked after the timelock executes it.
+//
+// The changeset rejects the cancel action. A cancel targets the operation ID, which the timelock derives
+// from the batch calls and the salt. A rerun can build a different batch, because it skips hashes that
+// were approved in the meantime. A rerun also gets a different salt unless ValidUntil matches the
+// scheduled proposal exactly. Either case leaves the scheduled approval pending. To cancel, transform
+// the scheduled proposal file with "mcms proposal cancel", which copies its calls and pins its salt.
 var ApproveSafeHash = func(
 	mcmsRegistry *cs_changesets.MCMSReaderRegistry,
 ) cldf_deployment.ChangeSetV2[cs_changesets.WithMCMS[ApproveSafeHashCfg]] {
@@ -51,6 +57,9 @@ func verifyApproveSafeHash(
 	e cldf_deployment.Environment,
 	input cs_changesets.WithMCMS[ApproveSafeHashCfg],
 ) error {
+	if input.MCMS.TimelockAction == mcms_types.TimelockActionCancel {
+		return errors.New("cancel is not supported: transform the scheduled proposal with \"mcms proposal cancel\"")
+	}
 	if len(input.Cfg.Input) == 0 {
 		return errors.New("at least one entry is required in input")
 	}
