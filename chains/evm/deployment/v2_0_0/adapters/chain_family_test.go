@@ -31,6 +31,7 @@ import (
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/proxy"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/sequences"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/testsetup"
+	"github.com/smartcontractkit/chainlink-ccip/deployment/finality"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/changesets"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/mcms"
 	ccvadapters "github.com/smartcontractkit/chainlink-ccip/deployment/v2_0_0/adapters"
@@ -211,7 +212,6 @@ func assertAdapterDefaultsOnChain(
 	fqDefaults := adapter.GetDefaultFeeQuoterDestChainConfig(localSelector, remoteSelector, familySel)
 	remoteDefaults := adapter.GetDefaultRemoteChainConfig(localSelector, remoteSelector)
 	cvDefaults := adapter.GetDefaultCommitteeVerifierRemoteChainConfig()
-	finalityDefaults := adapter.GetDefaultFinalityConfig()
 
 	srcCfg, err := operations.ExecuteOperation(b, offramp.GetSourceChainConfig, evmChain, contract_utils.FunctionInput[uint64]{
 		ChainSelector: evmChain.Selector, Address: common.HexToAddress(local.offRamp), Args: remoteSelector,
@@ -295,7 +295,8 @@ func assertAdapterDefaultsOnChain(
 		ChainSelector: evmChain.Selector, Address: common.HexToAddress(local.committeeVerifier),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, finalityDefaults.Raw(), finalityCfg.Output)
+	// An omitted finality override does not write the finality config, so the deployed (zero) value stays.
+	assert.Equal(t, [4]uint8{}, finalityCfg.Output)
 
 	sigCfg, err := operations.ExecuteOperation(b, committee_verifier.GetSignatureConfig, evmChain, contract_utils.FunctionInput[uint64]{
 		ChainSelector: evmChain.Selector, Address: common.HexToAddress(local.committeeVerifier), Args: remoteSelector,
@@ -352,6 +353,71 @@ func TestChainFamilyAdapter_DefaultsAppliedOnChainViaConfigureChainsForLanesFrom
 		localSelector,
 		remoteSelector,
 	)
+}
+
+// TestChainFamilyAdapter_ConfigureChainsForLanesFromTopologyPreservesExistingFinality seeds a
+// nonzero allowed finality config on the CommitteeVerifier. It then runs the changeset without a
+// finality override and makes sure that the seeded value does not change.
+func TestChainFamilyAdapter_ConfigureChainsForLanesFromTopologyPreservesExistingFinality(t *testing.T) {
+	localSelector := chainsel.TEST_90000001.Selector
+	remoteSelector := chainsel.TEST_90000002.Selector
+
+	e, err := environment.New(t.Context(),
+		environment.WithEVMSimulated(t, []uint64{localSelector, remoteSelector}),
+	)
+	require.NoError(t, err)
+
+	ds := datastore.NewMemoryDataStore()
+	e.OperationsBundle = testsetup.BundleWithFreshReporter(e.OperationsBundle)
+	local := deployLaneContractsToDatastore(t, e, localSelector, ds)
+	e.OperationsBundle = testsetup.BundleWithFreshReporter(e.OperationsBundle)
+	deployLaneContractsToDatastore(t, e, remoteSelector, ds)
+	e.DataStore = ds.Seal()
+
+	evmChain := e.BlockChains.EVMChains()[localSelector]
+	cvInput := func() contract_utils.FunctionInput[struct{}] {
+		return contract_utils.FunctionInput[struct{}]{
+			ChainSelector: evmChain.Selector, Address: common.HexToAddress(local.committeeVerifier),
+		}
+	}
+
+	// Seed a custom value that is different from zero and from the adapter default.
+	seeded := finality.Config{WaitForSafe: true, BlockDepth: 7}
+	require.NoError(t, seeded.Validate())
+	adapter := &evmadapters.ChainFamilyAdapter{}
+	require.NotEqual(t, adapter.GetDefaultFinalityConfig().Raw(), seeded.Raw(), "seeded value must differ from the adapter default")
+
+	_, err = operations.ExecuteOperation(testsetup.BundleWithFreshReporter(e.OperationsBundle), committee_verifier.SetAllowedFinalityConfig, evmChain,
+		contract_utils.FunctionInput[[4]byte]{
+			ChainSelector: evmChain.Selector, Address: common.HexToAddress(local.committeeVerifier), Args: seeded.Raw(),
+		})
+	require.NoError(t, err)
+
+	before, err := operations.ExecuteOperation(testsetup.BundleWithFreshReporter(e.OperationsBundle), committee_verifier.GetAllowedFinalityConfig, evmChain, cvInput())
+	require.NoError(t, err)
+	require.Equal(t, seeded.Raw(), before.Output, "seed write must reach the chain")
+
+	deployer := evmChain.DeployerKey.From.Hex()
+	e.OperationsBundle = testsetup.BundleWithFreshReporter(e.OperationsBundle)
+	cs := v2changesets.ConfigureChainsForLanesFromTopology(
+		ccvadapters.GetCommitteeVerifierContractRegistry(),
+		ccvadapters.GetChainFamilyRegistry(),
+		changesets.GetRegistry(),
+	)
+	_, err = cs.Apply(*e, v2changesets.ConfigureChainsForLanesFromTopologyConfig{
+		Topology: bidirectionalLaneTopology(deployer, localSelector, remoteSelector),
+		BuildLanesCrossFamilyConfig: v2changesets.BuildLanesCrossFamilyConfig{
+			Lanes: []v2changesets.CrossFamilyLanePair{
+				laneWithSeededGasPrice(localSelector, remoteSelector),
+			},
+			MCMS: mcms.Input{},
+		},
+	})
+	require.NoError(t, err)
+
+	after, err := operations.ExecuteOperation(testsetup.BundleWithFreshReporter(e.OperationsBundle), committee_verifier.GetAllowedFinalityConfig, evmChain, cvInput())
+	require.NoError(t, err)
+	assert.Equal(t, seeded.Raw(), after.Output, "changeset without a finality override must not change the existing finality config")
 }
 
 func TestChainFamilyAdapter_ValidateNOPsTopology(t *testing.T) {

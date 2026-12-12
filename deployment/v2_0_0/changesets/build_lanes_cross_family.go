@@ -44,6 +44,9 @@ type CrossFamilyLanePair struct {
 // Override priority (highest to lowest):
 //  1. YAML ChainOverrides on CrossFamilyLanePair (per-lane user input)
 //  2. Chain-family adapter defaults (applied inside ConfigureChainsForLanesFromTopology)
+//
+// CommitteeVerifierFinalityConfig has no adapter default. When it is not set,
+// the current onchain finality config of the CommitteeVerifier does not change.
 type BuildLanesCrossFamilyConfig struct {
 	Lanes []CrossFamilyLanePair `json:"lanes" yaml:"lanes"`
 	MCMS  mcms.Input            `json:"mcms" yaml:"mcms"`
