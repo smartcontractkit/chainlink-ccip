@@ -40,8 +40,9 @@ type ConfigureTokenPoolForRemoteChainsInput struct {
 	SkipActivePoolSupportedChainsCheck bool
 }
 
-// ConfigureTokenPoolForRemoteChains runs the supported-chains check once (when registry/token set) then calls
-// ConfigureTokenPoolForRemoteChain for each remote chain.
+// ConfigureTokenPoolForRemoteChains runs the supported-chains check once (when registry/token set),
+// then resolves a plan per remote chain and emits a single coalesced batch (one applyChainUpdates
+// and one setRateLimitConfig) for the pool.
 var ConfigureTokenPoolForRemoteChains = cldf_ops.NewSequence(
 	"configure-token-pool-for-remote-chains",
 	semver.MustParse("2.0.0"),
@@ -553,13 +554,33 @@ func resolveRemoteChainWrites(b cldf_ops.Bundle, chain evm.Chain, input Configur
 		},
 	}
 
-	// applyChainUpdates above already wrote the default (fastFinality=false) bucket, so only
-	// fast-finality buckets still need a separate SetRateLimitConfig call. Resolving the default
-	// bucket here would compare against the pre-batch on-chain state and emit a redundant call.
+	// The applyChainUpdates emitted by emitRemoteChainWrites writes the default (fastFinality=false)
+	// bucket. Fast-finality buckets are not covered by applyChainUpdates:
+	//   - On remove + re-add, applyChainUpdates clears the chain's fast-finality config and the
+	//     re-add does not restore it. The on-chain read here is pre-removal, so emit the desired
+	//     buckets unconditionally.
+	//   - Otherwise, only emit fast-finality buckets that differ from the current on-chain state.
 	ffRateLimits := slices.DeleteFunc(slices.Clone(rlInputs), func(rl tokens.TPRLRateLimitBucket) bool {
 		return !rl.FastFinality
 	})
-	if len(ffRateLimits) > 0 {
+	if len(removes) > 0 {
+		for _, rl := range ffRateLimits {
+			plan.rateLimitArgs = append(plan.rateLimitArgs, token_pool.RateLimitConfigArgs{
+				RemoteChainSelector: input.RemoteChainSelector,
+				FastFinality:        true,
+				OutboundRateLimiterConfig: token_pool.Config{
+					IsEnabled: rl.OutboundRateLimiterConfig.IsEnabled,
+					Capacity:  rl.OutboundRateLimiterConfig.Capacity,
+					Rate:      rl.OutboundRateLimiterConfig.Rate,
+				},
+				InboundRateLimiterConfig: token_pool.Config{
+					IsEnabled: rl.InboundRateLimiterConfig.IsEnabled,
+					Capacity:  rl.InboundRateLimiterConfig.Capacity,
+					Rate:      rl.InboundRateLimiterConfig.Rate,
+				},
+			})
+		}
+	} else if len(ffRateLimits) > 0 {
 		plan.rateLimitArgs, err = resolveRateLimitUpdates(
 			b,
 			chain,

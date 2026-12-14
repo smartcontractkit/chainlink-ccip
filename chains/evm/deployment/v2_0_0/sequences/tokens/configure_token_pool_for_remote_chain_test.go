@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/smartcontractkit/chainlink-ccip/deployment/finality"
+	"github.com/smartcontractkit/chainlink-deployments-framework/chain/evm"
 	contract_utils "github.com/smartcontractkit/chainlink-deployments-framework/chain/evm/operations/contract"
 	"github.com/smartcontractkit/chainlink-deployments-framework/datastore"
 
@@ -908,38 +909,6 @@ func TestConfigureTokenPoolForRemoteChain_DefaultRateLimitDedup(t *testing.T) {
 	chainSel := uint64(5009297550715157269)
 	remoteChainSel := uint64(4949039107694359620)
 
-	deployPool := func(t *testing.T) (*deployment.Environment, common.Address) {
-		t.Helper()
-		e, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{chainSel}))
-		require.NoError(t, err, "Failed to create environment")
-
-		create2FactoryRef, err := contract_utils.MaybeDeployContract(e.OperationsBundle, create2_factory.Deploy, e.BlockChains.EVMChains()[chainSel], contract_utils.DeployInput[create2_factory.ConstructorArgs]{
-			TypeAndVersion: deployment.NewTypeAndVersion(create2_factory.ContractType, *semver.MustParse("2.0.0")),
-			ChainSelector:  chainSel,
-			Args: create2_factory.ConstructorArgs{
-				AllowList: []common.Address{e.BlockChains.EVMChains()[chainSel].DeployerKey.From},
-			},
-		}, nil)
-		require.NoError(t, err, "Failed to deploy CREATE2Factory")
-
-		chainReport, err := operations.ExecuteSequence(
-			e.OperationsBundle,
-			sequences.DeployChainContracts,
-			e.BlockChains.EVMChains()[chainSel],
-			sequences.DeployChainContractsInput{
-				ChainSelector:     chainSel,
-				CREATE2Factory:    common.HexToAddress(create2FactoryRef.Address),
-				ContractParams:    testsetup.CreateBasicContractParams(),
-				DeployerKeyOwned:  true,
-				ExistingAddresses: testsetup.UltraFastCurseMCMSRefs(chainSel),
-			},
-		)
-		require.NoError(t, err, "ExecuteSequence should not error")
-
-		result := deployTokenAndPoolViaExpansion(t, e, chainSel, chainReport.Output.Addresses)
-		return e, result.TokenPoolAddress
-	}
-
 	baseInput := func(pool common.Address) tokens.ConfigureTokenPoolForRemoteChainInput {
 		return tokens.ConfigureTokenPoolForRemoteChainInput{
 			ChainSelector:               chainSel,
@@ -956,7 +925,7 @@ func TestConfigureTokenPoolForRemoteChain_DefaultRateLimitDedup(t *testing.T) {
 	}
 
 	t.Run("default bucket is not re-applied", func(t *testing.T) {
-		e, pool := deployPool(t)
+		e, pool := deployChainAndPoolForRemoteChainTest(t, chainSel)
 		report, err := operations.ExecuteSequence(
 			e.OperationsBundle, tokens.ConfigureTokenPoolForRemoteChain,
 			e.BlockChains.EVMChains()[chainSel], baseInput(pool),
@@ -973,7 +942,7 @@ func TestConfigureTokenPoolForRemoteChain_DefaultRateLimitDedup(t *testing.T) {
 	})
 
 	t.Run("fast-finality bucket still emitted", func(t *testing.T) {
-		e, pool := deployPool(t)
+		e, pool := deployChainAndPoolForRemoteChainTest(t, chainSel)
 		input := baseInput(pool)
 		input.RemoteChainConfig.RemoteDecimals = 18
 		input.RemoteChainConfig.OutboundRateLimits = []tokens_core.RateLimitConfig{
@@ -1057,4 +1026,93 @@ func TestConfigureTokenPoolForRemoteChains_BatchesApplyChainUpdates(t *testing.T
 	adds := applyChainUpdatesArgsFromReports(report.ExecutionReports)
 	require.Len(t, adds, 1, "expected a single applyChainUpdates call for the pool")
 	require.Len(t, adds[0].ChainsToAdd, 2, "both remote chains should be added in one call")
+}
+
+// deployChainAndPoolForRemoteChainTest deploys the chain contracts plus a test token/pool and
+// returns the environment and pool address.
+func deployChainAndPoolForRemoteChainTest(t *testing.T, chainSel uint64) (*deployment.Environment, common.Address) {
+	t.Helper()
+	e, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{chainSel}))
+	require.NoError(t, err, "Failed to create environment")
+
+	create2FactoryRef, err := contract_utils.MaybeDeployContract(e.OperationsBundle, create2_factory.Deploy, e.BlockChains.EVMChains()[chainSel], contract_utils.DeployInput[create2_factory.ConstructorArgs]{
+		TypeAndVersion: deployment.NewTypeAndVersion(create2_factory.ContractType, *semver.MustParse("2.0.0")),
+		ChainSelector:  chainSel,
+		Args: create2_factory.ConstructorArgs{
+			AllowList: []common.Address{e.BlockChains.EVMChains()[chainSel].DeployerKey.From},
+		},
+	}, nil)
+	require.NoError(t, err, "Failed to deploy CREATE2Factory")
+
+	chainReport, err := operations.ExecuteSequence(
+		e.OperationsBundle,
+		sequences.DeployChainContracts,
+		e.BlockChains.EVMChains()[chainSel],
+		sequences.DeployChainContractsInput{
+			ChainSelector:     chainSel,
+			CREATE2Factory:    common.HexToAddress(create2FactoryRef.Address),
+			ContractParams:    testsetup.CreateBasicContractParams(),
+			DeployerKeyOwned:  true,
+			ExistingAddresses: testsetup.UltraFastCurseMCMSRefs(chainSel),
+		},
+	)
+	require.NoError(t, err, "ExecuteSequence should not error")
+
+	result := deployTokenAndPoolViaExpansion(t, e, chainSel, chainReport.Output.Addresses)
+	return e, result.TokenPoolAddress
+}
+
+// TestConfigureTokenPoolForRemoteChains_ReAddRestoresFastFinality verifies that when a supported
+// remote's token changes (remove + re-add), the fast-finality rate-limit buckets are re-applied
+// rather than silently cleared by applyChainUpdates.
+func TestConfigureTokenPoolForRemoteChains_ReAddRestoresFastFinality(t *testing.T) {
+	chainSel := uint64(5009297550715157269)
+	remoteChainSel := uint64(4949039107694359620)
+
+	e, pool := deployChainAndPoolForRemoteChainTest(t, chainSel)
+
+	remoteCfg := func(token byte) tokens_core.RemoteChainConfig[[]byte, string] {
+		return tokens_core.RemoteChainConfig[[]byte, string]{
+			RemoteToken:               common.LeftPadBytes([]byte{token}, 32),
+			RemotePool:                common.LeftPadBytes([]byte{0x22}, 32),
+			RemoteDecimals:            18,
+			InboundRateLimiterConfig:  testsetup.CreateRateLimiterConfigFloatInput(200, 2000),
+			OutboundRateLimiterConfig: testsetup.CreateRateLimiterConfigFloatInput(100, 1000),
+			OutboundRateLimits:        []tokens_core.RateLimitConfig{{RateLimit: tokens_core.RateLimiterConfigFloatInput{IsEnabled: true, Capacity: 1000, Rate: 100}, FastFinality: true}},
+			InboundRateLimits:         []tokens_core.RateLimitConfig{{RateLimit: tokens_core.RateLimiterConfigFloatInput{IsEnabled: true, Capacity: 2000, Rate: 200}, FastFinality: true}},
+		}
+	}
+	run := func(cfg tokens_core.RemoteChainConfig[[]byte, string]) {
+		_, err := operations.ExecuteSequence(
+			e.OperationsBundle, tokens.ConfigureTokenPoolForRemoteChains,
+			e.BlockChains.EVMChains()[chainSel],
+			tokens.ConfigureTokenPoolForRemoteChainsInput{
+				ChainSelector:    chainSel,
+				TokenPoolAddress: pool,
+				RemoteChains:     map[uint64]tokens_core.RemoteChainConfig[[]byte, string]{remoteChainSel: cfg},
+			},
+		)
+		require.NoError(t, err, "ExecuteSequence should not error")
+	}
+
+	run(remoteCfg(0x11))
+	require.True(t, fastFinalityEnabled(t, e, chainSel, pool, remoteChainSel), "FF bucket should be enabled after initial add")
+
+	e.OperationsBundle = testsetup.BundleWithFreshReporter(e.OperationsBundle)
+	// Different remote token => remove + re-add.
+	run(remoteCfg(0x33))
+	require.True(t, fastFinalityEnabled(t, e, chainSel, pool, remoteChainSel),
+		"FF bucket should still be enabled after a remote-token change (remove + re-add)")
+}
+
+// fastFinalityEnabled reports whether the pool's fast-finality rate limiter is enabled for a remote.
+func fastFinalityEnabled(t *testing.T, e *deployment.Environment, chainSel uint64, pool common.Address, remote uint64) bool {
+	t.Helper()
+	report, err := operations.ExecuteOperation(e.OperationsBundle, token_pool.GetCurrentRateLimiterState, e.BlockChains.EVMChains()[chainSel], contract_utils.FunctionInput[token_pool.GetCurrentRateLimiterStateArgs]{
+		ChainSelector: chainSel,
+		Address:       pool,
+		Args:          token_pool.GetCurrentRateLimiterStateArgs{RemoteChainSelector: remote, FastFinality: true},
+	}, operations.WithForceExecute[contract_utils.FunctionInput[token_pool.GetCurrentRateLimiterStateArgs], evm.Chain]())
+	require.NoError(t, err, "failed to read fast-finality rate limiter state")
+	return report.Output.OutboundRateLimiterState.IsEnabled && report.Output.InboundRateLimiterState.IsEnabled
 }
