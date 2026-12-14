@@ -995,3 +995,66 @@ func TestConfigureTokenPoolForRemoteChain_DefaultRateLimitDedup(t *testing.T) {
 		require.True(t, rlArgs[0].FastFinality, "only the fast-finality bucket should be re-applied")
 	})
 }
+
+// TestConfigureTokenPoolForRemoteChains_BatchesApplyChainUpdates verifies that configuring a pool
+// for several remote chains emits a single applyChainUpdates call carrying every ChainUpdate.
+func TestConfigureTokenPoolForRemoteChains_BatchesApplyChainUpdates(t *testing.T) {
+	chainSel := uint64(5009297550715157269)
+	remoteA := uint64(4949039107694359620)
+	remoteB := uint64(15971525489660198786)
+
+	e, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{chainSel}))
+	require.NoError(t, err, "Failed to create environment")
+
+	create2FactoryRef, err := contract_utils.MaybeDeployContract(e.OperationsBundle, create2_factory.Deploy, e.BlockChains.EVMChains()[chainSel], contract_utils.DeployInput[create2_factory.ConstructorArgs]{
+		TypeAndVersion: deployment.NewTypeAndVersion(create2_factory.ContractType, *semver.MustParse("2.0.0")),
+		ChainSelector:  chainSel,
+		Args: create2_factory.ConstructorArgs{
+			AllowList: []common.Address{e.BlockChains.EVMChains()[chainSel].DeployerKey.From},
+		},
+	}, nil)
+	require.NoError(t, err, "Failed to deploy CREATE2Factory")
+
+	chainReport, err := operations.ExecuteSequence(
+		e.OperationsBundle,
+		sequences.DeployChainContracts,
+		e.BlockChains.EVMChains()[chainSel],
+		sequences.DeployChainContractsInput{
+			ChainSelector:     chainSel,
+			CREATE2Factory:    common.HexToAddress(create2FactoryRef.Address),
+			ContractParams:    testsetup.CreateBasicContractParams(),
+			DeployerKeyOwned:  true,
+			ExistingAddresses: testsetup.UltraFastCurseMCMSRefs(chainSel),
+		},
+	)
+	require.NoError(t, err, "ExecuteSequence should not error")
+
+	result := deployTokenAndPoolViaExpansion(t, e, chainSel, chainReport.Output.Addresses)
+
+	remoteCfg := func(token, pool byte) tokens_core.RemoteChainConfig[[]byte, string] {
+		return tokens_core.RemoteChainConfig[[]byte, string]{
+			RemoteToken:               common.LeftPadBytes([]byte{token}, 32),
+			RemotePool:                common.LeftPadBytes([]byte{pool}, 32),
+			InboundRateLimiterConfig:  testsetup.CreateRateLimiterConfigFloatInput(200, 2000),
+			OutboundRateLimiterConfig: testsetup.CreateRateLimiterConfigFloatInput(100, 1000),
+		}
+	}
+
+	report, err := operations.ExecuteSequence(
+		e.OperationsBundle, tokens.ConfigureTokenPoolForRemoteChains,
+		e.BlockChains.EVMChains()[chainSel],
+		tokens.ConfigureTokenPoolForRemoteChainsInput{
+			ChainSelector:    chainSel,
+			TokenPoolAddress: result.TokenPoolAddress,
+			RemoteChains: map[uint64]tokens_core.RemoteChainConfig[[]byte, string]{
+				remoteA: remoteCfg(0x11, 0x22),
+				remoteB: remoteCfg(0x33, 0x44),
+			},
+		},
+	)
+	require.NoError(t, err, "ExecuteSequence should not error")
+
+	adds := applyChainUpdatesArgsFromReports(report.ExecutionReports)
+	require.Len(t, adds, 1, "expected a single applyChainUpdates call for the pool")
+	require.Len(t, adds[0].ChainsToAdd, 2, "both remote chains should be added in one call")
+}
