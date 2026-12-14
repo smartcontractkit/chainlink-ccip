@@ -14,7 +14,7 @@ import (
 	cldf_ops "github.com/smartcontractkit/chainlink-deployments-framework/operations"
 	mcms_types "github.com/smartcontractkit/mcms/types"
 
-	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/operations/safe"
+	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/external/safe"
 	common_utils "github.com/smartcontractkit/chainlink-ccip/deployment/utils"
 	cs_changesets "github.com/smartcontractkit/chainlink-ccip/deployment/utils/changesets"
 	datastore_utils "github.com/smartcontractkit/chainlink-ccip/deployment/utils/datastore"
