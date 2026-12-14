@@ -201,7 +201,7 @@ func init() {
     // Family-keyed resolvers (token ref, TAR manager, fee resolver, address normalizer) are owned by
     // the chain tooling repo and are no longer registered from this package's init(). Register yours
     // explicitly here, and note that registering one alongside another implementation for the same
-    // chain family now panics.
+// Duplicate fee resolvers, address normalizers, or token ref resolvers for one family now panic; TAR manager registration remains first-write-wins.
     tokens.GetTokenAdapterRegistry().RegisterTokenAdminRegistryManager(chain_selectors.FamilyMyChain, &MyTokenBase{})
     fees.GetRegistry().RegisterFeeResolver(chain_selectors.FamilyMyChain, &MyFeeResolver{})
     deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(chain_selectors.FamilyMyChain, &MyAddressNormalizer{})
