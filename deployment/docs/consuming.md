@@ -25,8 +25,8 @@ import (
     //
     // NOTE: these imports no longer register the Solana family-keyed resolvers (token ref resolver, TAR
     // manager, fee resolver, address normalizer). Their canonical implementations live in
-    // chainlink-ccip-solana; a consumer that needs the v1.6 ones registers them explicitly, and
-    // registering two implementations for the same chain family panics.
+    // chainlink-ccip-solana; a consumer that needs the v1.6 ones registers them explicitly. Duplicate
+    // token-ref, fee, and address-normalizer registrations for the same family now panic.
     _ "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_0_0/adapters"
     _ "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/sequences"
     _ "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/adapters"
