@@ -13,7 +13,7 @@
 
 ## Environment Setup
 
-Run the setup script to install and configure the required toolchain (Anchor `0.29.0`, Solana CLI `1.17.25`, and `anchor-go`):
+Run the setup script to install and configure the required toolchain (Anchor `0.29.0`, Solana CLI `1.17.25`, Agave `4.3.2` for sBPFv3 builds and tests, and `anchor-go`):
 
 ```bash
 ./scripts/setup-contract-env.sh
@@ -22,7 +22,7 @@ Run the setup script to install and configure the required toolchain (Anchor `0.
 The script will:
 1. Verify that `rustc`, `cargo`, and `go` are installed
 2. Install [AVM](https://github.com/coral-xyz/anchor) (Anchor Version Manager) and switch to the required Anchor version
-3. Install the required Solana CLI version
+3. Install the required Solana CLI version, and the Agave release used for sBPFv3 builds and tests
 4. Build and install `anchor-go` from source (with patched dependencies for Go 1.22+ compatibility)
 
 > **Note:** You must have Rust, Cargo, and Go installed beforehand (see [Dependencies](#dependencies)).
@@ -57,14 +57,9 @@ Once [SIMD-0500](https://solana.com/upgrades/sbpfv3-programs) is active, the net
 
 The tests need a `solana-test-validator` from Agave 4.2 or later. Older validators cannot load sBPFv3 programs and fail with `Program is not deployed`. The tests start it with `--alpenglow`, so they run on Alpenglow consensus.
 
-The setup script leaves Solana CLI `1.17.25` active, because `anchor build` needs it. Keep it active and put a newer release first in `PATH` only when running the tests:
+The setup script installs two Solana releases: CLI `1.17.25`, which stays active because `anchor build` needs it, and Agave `4.3.2`, for the sBPFv3 rebuild and the tests. The `make` targets that need the newer one (`build-contracts-sbfv3`, `go-tests`) put it first in `PATH` themselves. To run `go test` by hand, do the same:
 
 ```bash
-# installs 4.3.2 and makes it the active release
-sh -c "$(curl -sSfL https://release.anza.xyz/v4.3.2/install)"
-# makes 1.17.25 the active release again; 4.3.2 stays on disk
-./scripts/setup-contract-env.sh
-
 PATH="$HOME/.local/share/solana/install/releases/4.3.2/solana-release/bin:$PATH" go test ./... -v -count=1 -failfast
 ```
 
