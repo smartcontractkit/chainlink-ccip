@@ -71,8 +71,11 @@ func makeFQDestsApply(feeRegistry *FeeAdapterRegistry, mcmsRegistry *changesets.
 			// an FeeQ with version v1.6.0 and pair B has an FeeQ with version v2.0.0. In these cases
 			// we need to execute the fee update for pair A using the v1.6 adapter and the fee update
 			// for pair B using the v2.0 adapter as the logic differs between versions. The map below
-			// will be used to group updates by AddressRefKey so that we can execute them correctly.
-			feeGroups := map[datastore.AddressRefKey]DestsGroup{}
+			// can be used to group updates by fee contract so that we can execute them correctly. We
+			// key by `Key().String()` rather than the `AddressRefKey` interface: its concrete struct
+			// holds a *semver.Version pointer - so map equality would compare pointers and split the
+			// same fee contract into one group per resolution.
+			feeGroups := map[string]DestsGroup{}
 			for _, dst := range src.Settings {
 				// Version inference part 1: we use the router contract to infer the currently configured on ramp
 				onRampRef, err := srcResolver.GetOnRampRef(e.OperationsBundle, e.BlockChains, e.DataStore, src.Selector, dst.Selector)
@@ -101,8 +104,9 @@ func makeFQDestsApply(feeRegistry *FeeAdapterRegistry, mcmsRegistry *changesets.
 				}
 
 				// Operations are grouped by fee contract to ensure the correct bindings are used
-				if _, exists := feeGroups[feeQuoterRef.Key()]; !exists {
-					feeGroups[feeQuoterRef.Key()] = DestsGroup{
+				groupKey := feeQuoterRef.Key().String()
+				if _, exists := feeGroups[groupKey]; !exists {
+					feeGroups[groupKey] = DestsGroup{
 						settings: map[uint64]lanes.FeeQuoterDestChainConfig{},
 						fqRefDS:  feeQuoterRef,
 						adapter:  feeQuoterAdp,
@@ -110,7 +114,7 @@ func makeFQDestsApply(feeRegistry *FeeAdapterRegistry, mcmsRegistry *changesets.
 				}
 
 				// Assign the settings for this dst to the appropriate group
-				feeGroups[feeQuoterRef.Key()].settings[dst.Selector] = resolved
+				feeGroups[groupKey].settings[dst.Selector] = resolved
 			}
 
 			for _, group := range feeGroups {

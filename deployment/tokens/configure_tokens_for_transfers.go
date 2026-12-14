@@ -813,9 +813,12 @@ func ApplyTokenTransferFeeConfigOnFeeQuoter(
 		adapter  fees.FeeAdapter
 		fqRef    datastore.AddressRef
 	}
-	groups := make(map[datastore.AddressRefKey]*feeQuoterGroup)
+	// Group by the string form of the key: datastore.AddressRefKey is an interface whose struct holds
+	// a *semver.Version pointer, so using it directly as a map key compares pointers and would split
+	// the same FeeQuoter into one group per resolution.
+	groups := make(map[string]*feeQuoterGroup)
 
-	var order []datastore.AddressRefKey
+	var order []string
 	for _, dst := range slices.Sorted(maps.Keys(srcToDstFeeCfgs)) {
 		partial := srcToDstFeeCfgs[dst]
 
@@ -874,7 +877,7 @@ func ApplyTokenTransferFeeConfigOnFeeQuoter(
 			continue
 		}
 
-		key := fqRef.Key()
+		key := fqRef.Key().String()
 		group, ok := groups[key]
 		if !ok {
 			group = &feeQuoterGroup{

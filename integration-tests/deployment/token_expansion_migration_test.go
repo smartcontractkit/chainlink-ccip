@@ -16,6 +16,7 @@ import (
 	bnmERC20DripOps "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_5_0/operations/burn_mint_erc20_with_drip"
 	tpapOps "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_5_0/operations/token_pool_and_proxy"
 	bnmOpsV2_0_0 "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/burn_mint_token_pool"
+	token_pool_ops "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/token_pool"
 	evmtokensseq "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/sequences/tokens"
 	tarbindings "github.com/smartcontractkit/chainlink-ccip/chains/evm/gobindings/generated/v1_5_0/token_admin_registry"
 	erc20LockBoxBindings "github.com/smartcontractkit/chainlink-ccip/chains/evm/gobindings/generated/v2_0_0/erc20_lock_box"
@@ -31,6 +32,7 @@ import (
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/mcms"
 	ccvadapters "github.com/smartcontractkit/chainlink-ccip/deployment/v2_0_0/adapters"
 	v2changesets "github.com/smartcontractkit/chainlink-ccip/deployment/v2_0_0/changesets"
+	ev_contract "github.com/smartcontractkit/chainlink-deployments-framework/chain/evm/operations/contract"
 	"github.com/smartcontractkit/chainlink-deployments-framework/datastore"
 	"github.com/smartcontractkit/chainlink-deployments-framework/deployment"
 	"github.com/smartcontractkit/chainlink-deployments-framework/engine/test/environment"
@@ -1048,6 +1050,8 @@ type incrementalMigrationWeb struct {
 	tokenC     datastore.AddressRef
 	v1PoolRefs map[uint64]datastore.AddressRef // legacy pools A1, B1, C1 keyed by chain selector
 	v2PoolRefs []datastore.AddressRef          // migrated pools A2, B2, C2, in that order
+	// aMigrationReports are the execution reports from the A1 -> A2 migration (A2 discovers B and C).
+	aMigrationReports []cldf_ops.Report[any, any]
 }
 
 // setupIncrementalMigrationWeb deploys the v1 web and migrates it incrementally (see
@@ -1139,8 +1143,37 @@ func setupIncrementalMigrationWeb(t *testing.T) incrementalMigrationWeb {
 	tokenRefC, err := datastore_utils.FindAndFormatRef(e.DataStore, datastore.AddressRef{Qualifier: legacyWeb[selC].DeployTokenInput.Symbol}, selC, datastore_utils.FullRef)
 	require.NoError(t, err)
 
+	// Seed legacy lane fees on A's FeeQuoter for A->B and A->C, so the A migration discovers two
+	// fee-bearing lanes and exercises fee batching.
+	e.OperationsBundle = testsetupV2_0_0.BundleWithFreshReporter(e.OperationsBundle)
+	_, _, feeAdapterA, fqRefA, err := fees.ResolveOnRampAndFeeQuoter(e.OperationsBundle, e.BlockChains, e.DataStore, selA, selB)
+	require.NoError(t, err)
+	seedLegacyFee := func(dst uint64) {
+		partialFee := fees.UnresolvedTokenTransferFeeArgs{
+			DestBytesOverhead: cciputils.NewOptional(uint32(150_000)),
+			DestGasOverhead:   cciputils.NewOptional(uint32(50_000)),
+			MinFeeUSDCents:    cciputils.NewOptional(uint32(100)),
+			IsEnabled:         cciputils.NewOptional(true),
+		}
+		resolved := partialFee.Resolve(feeAdapterA.GetDefaultTokenTransferFeeConfig(selA, dst))
+		_, err := cldf_ops.ExecuteSequence(
+			e.OperationsBundle,
+			feeAdapterA.SetTokenTransferFee(e.DataStore, fqRefA),
+			e.BlockChains,
+			fees.SetTokenTransferFeeSequenceInput{
+				Selector: selA,
+				Settings: map[uint64]map[string]*fees.TokenTransferFeeArgs{
+					dst: {tokenRefA.Address: resolved},
+				},
+			},
+		)
+		require.NoError(t, err)
+	}
+	seedLegacyFee(selB)
+	seedLegacyFee(selC)
+
 	// Migrate a pool to v2 with autoMigrateRemoteChains (remotes discovered from the active pool)
-	migrate := func(tokens []datastore.AddressRef) []datastore.AddressRef {
+	migrate := func(tokens []datastore.AddressRef) ([]datastore.AddressRef, []cldf_ops.Report[any, any]) {
 		perChain := map[uint64]tokensapi.TokenExpansionInputPerChain{}
 		for _, token := range tokens {
 			sel := token.ChainSelector
@@ -1179,7 +1212,7 @@ func setupIncrementalMigrationWeb(t *testing.T) incrementalMigrationWeb {
 			)
 		}
 
-		return v2PoolRefs
+		return v2PoolRefs, out.Reports
 	}
 
 	// Capture the legacy v1 pools before migrating
@@ -1196,17 +1229,20 @@ func setupIncrementalMigrationWeb(t *testing.T) incrementalMigrationWeb {
 
 	// Migrate A (A1 -> A2), then migrate B+C (batched)
 	poolRefs := []datastore.AddressRef{}
-	poolRefs = append(poolRefs, migrate([]datastore.AddressRef{tokenRefA})...)
-	poolRefs = append(poolRefs, migrate([]datastore.AddressRef{tokenRefB, tokenRefC})...)
+	poolRefsA, aMigrationReports := migrate([]datastore.AddressRef{tokenRefA})
+	poolRefs = append(poolRefs, poolRefsA...)
+	poolRefsBC, _ := migrate([]datastore.AddressRef{tokenRefB, tokenRefC})
+	poolRefs = append(poolRefs, poolRefsBC...)
 	require.Len(t, poolRefs, 3, "should have 3 migrated pools")
 
 	return incrementalMigrationWeb{
-		e:          e,
-		tokenA:     tokenRefA,
-		tokenB:     tokenRefB,
-		tokenC:     tokenRefC,
-		v1PoolRefs: v1PoolRefs,
-		v2PoolRefs: poolRefs,
+		e:                 e,
+		tokenA:            tokenRefA,
+		tokenB:            tokenRefB,
+		tokenC:            tokenRefC,
+		v1PoolRefs:        v1PoolRefs,
+		v2PoolRefs:        poolRefs,
+		aMigrationReports: aMigrationReports,
 	}
 }
 
@@ -1247,4 +1283,89 @@ func TestTokenExpansionMigration_IncrementalMigration(t *testing.T) {
 		"A2 should have the migrated B2 as a remote pool for chain B (reverse propagation); got=%v", a2b)
 	require.Contains(t, a2c, common.LeftPadBytes(poolC2, 32),
 		"A2 should have the migrated C2 as a remote pool for chain C (reverse propagation); got=%v", a2c)
+
+	// The A2 migration discovers B and C. Assert the writes are coalesced: one applyChainUpdates
+	// carrying both chains, no redundant default-bucket setRateLimitConfig, and one FeeQuoter + one
+	// pool fee call carrying both lanes.
+	updates := applyChainUpdatesArgsFromReports(web.aMigrationReports)
+	require.Len(t, updates, 1, "expected a single applyChainUpdates call for A2")
+	require.Len(t, updates[0].ChainsToAdd, 2, "A2 should add B and C in one applyChainUpdates call")
+
+	require.Empty(t, defaultRateLimitArgsFromReports(web.aMigrationReports),
+		"applyChainUpdates already writes the default bucket; no default setRateLimitConfig expected")
+
+	fqFees := feeQuoterFeeInputsFromReports(web.aMigrationReports)
+	require.Len(t, fqFees, 1, "expected a single FeeQuoter fee call for A2")
+	require.Len(t, fqFees[0].Settings, 2, "both A2 lanes should be in one FeeQuoter call")
+
+	poolFees := poolFeeInputsFromReports(web.aMigrationReports)
+	require.Len(t, poolFees, 1, "expected a single pool fee call for A2")
+	require.Len(t, poolFees[0].Settings, 1, "expected one pool in the pool fee call")
+	for _, dsts := range poolFees[0].Settings {
+		require.Len(t, dsts, 2, "both A2 lanes should be in one pool call")
+	}
+}
+
+// uniqueReports deduplicates reports by ID. The same operation report can be referenced from more
+// than one sequence in the output report list, but it still represents a single execution.
+func uniqueReports(reports []cldf_ops.Report[any, any]) []cldf_ops.Report[any, any] {
+	seen := make(map[string]struct{}, len(reports))
+	out := make([]cldf_ops.Report[any, any], 0, len(reports))
+	for _, r := range reports {
+		if _, ok := seen[r.ID]; ok {
+			continue
+		}
+		seen[r.ID] = struct{}{}
+		out = append(out, r)
+	}
+	return out
+}
+
+// applyChainUpdatesArgsFromReports collects every applyChainUpdates invocation in a report list.
+func applyChainUpdatesArgsFromReports(reports []cldf_ops.Report[any, any]) []token_pool_ops.ApplyChainUpdatesArgs {
+	var out []token_pool_ops.ApplyChainUpdatesArgs
+	for _, r := range uniqueReports(reports) {
+		if in, ok := r.Input.(ev_contract.FunctionInput[token_pool_ops.ApplyChainUpdatesArgs]); ok {
+			out = append(out, in.Args)
+		}
+	}
+	return out
+}
+
+// defaultRateLimitArgsFromReports collects setRateLimitConfig args for the default (non fast-finality)
+// bucket. A coalesced migration should never emit these.
+func defaultRateLimitArgsFromReports(reports []cldf_ops.Report[any, any]) []token_pool_ops.RateLimitConfigArgs {
+	var out []token_pool_ops.RateLimitConfigArgs
+	for _, r := range uniqueReports(reports) {
+		if in, ok := r.Input.(ev_contract.FunctionInput[[]token_pool_ops.RateLimitConfigArgs]); ok {
+			for _, arg := range in.Args {
+				if !arg.FastFinality {
+					out = append(out, arg)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// feeQuoterFeeInputsFromReports collects every FeeQuoter SetTokenTransferFee invocation.
+func feeQuoterFeeInputsFromReports(reports []cldf_ops.Report[any, any]) []fees.SetTokenTransferFeeSequenceInput {
+	var out []fees.SetTokenTransferFeeSequenceInput
+	for _, r := range uniqueReports(reports) {
+		if in, ok := r.Input.(fees.SetTokenTransferFeeSequenceInput); ok {
+			out = append(out, in)
+		}
+	}
+	return out
+}
+
+// poolFeeInputsFromReports collects every token-pool SetTokenTransferFee invocation.
+func poolFeeInputsFromReports(reports []cldf_ops.Report[any, any]) []tokensapi.SetTokenTransferFeeSequenceInput {
+	var out []tokensapi.SetTokenTransferFeeSequenceInput
+	for _, r := range uniqueReports(reports) {
+		if in, ok := r.Input.(tokensapi.SetTokenTransferFeeSequenceInput); ok {
+			out = append(out, in)
+		}
+	}
+	return out
 }
