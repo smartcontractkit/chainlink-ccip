@@ -446,6 +446,7 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 		configureTokenReport, err := cldf_ops.ExecuteSequence(e.OperationsBundle, adapter.ConfigureTokenForTransfersSequence(), e.BlockChains, ConfigureTokenForTransfersInput{
 			ChainSelector:               selector,
 			TokenPoolAddress:            tokenPool.Address,
+			TokenPoolVersion:            tokenPool.Version,
 			RemoteChains:                remoteChainsWithoutFeeConfigs,
 			ExternalAdmin:               token.ExternalAdmin,
 			RegistryAddress:             registryAddr,
@@ -575,11 +576,19 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 					// many chains. The upgrade-safety check that requires remoteChains to cover all supported
 					// chains is therefore not applicable here — we are extending, not replacing the pool.
 					SkipActivePoolSupportedChainsCheck: true,
-					ExistingDataStore:                  e.DataStore,
-					TokenPoolAddress:                   ru.remotePoolRef.Address,
-					ChainSelector:                      ru.remoteSelector,
-					TokenRef:                           ru.remoteTokenRef,
-					PoolType:                           ru.remotePoolRef.Type.String(),
+					// Reverse propagation only adds this migration's pool as a remote on a pool that is
+					// already registered and active, so it must not write the peer's TokenAdminRegistry:
+					// not the registration (a no-op anyway) and not the per-mint interface version, which
+					// belongs to that token's own configuration.
+					SkipTokenAdminRegistrySetup: true,
+					ExistingDataStore:           e.DataStore,
+					TokenPoolAddress:            ru.remotePoolRef.Address,
+					// No TokenPoolVersion: reverse propagation does not write the registry, so it needs
+					// no instance version — and this ref, resolved from the pool address alone, would
+					// describe the shared program rather than this token's instance anyway.
+					ChainSelector: ru.remoteSelector,
+					TokenRef:      ru.remoteTokenRef,
+					PoolType:      ru.remotePoolRef.Type.String(),
 					RemoteChains: map[uint64]RemoteChainConfig[[]byte, string]{
 						selector: {
 							// The remote TOKEN is left-padded to 32 bytes to match the forward-path convention (see

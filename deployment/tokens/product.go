@@ -715,6 +715,17 @@ type ConfigureTokenForTransfersInput struct {
 	TokenAddress string
 	// TokenPoolAddress is the address of the token pool to be configured.
 	TokenPoolAddress string
+	// TokenPoolVersion is the version of the token pool ref this call resolved, i.e. the version the
+	// adapter was selected with. Families whose pools share one program address across versions
+	// (Solana) use it to tell a 1.x pool instance from a 2.x one; on other families it is advisory only.
+	//
+	// It describes an instance only when the resolved ref does: a ref given by address alone resolves
+	// to the newest ref at a shared program, which says nothing about the instance. A caller that must
+	// distinguish instances under a shared program should resolve a ref carrying the instance's version
+	// or qualifier first. Callers that only extend a pool's connectivity (reverse propagation) set
+	// SkipTokenAdminRegistrySetup instead and pass no version, which is what keeps the registry
+	// untouched for that mint.
+	TokenPoolVersion *semver.Version
 	// RegistryTokenPoolAddress overrides the pool address to register in the token admin registry.
 	// If empty, TokenPoolAddress is used.
 	RegistryTokenPoolAddress string

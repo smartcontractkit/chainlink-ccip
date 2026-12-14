@@ -61,6 +61,9 @@ type transfersTest_MockTokenAdapter struct {
 	deriveTokenErrorMsg  string
 	sequenceErrorMsg     string
 	deriveFailQualifiers map[string]struct{}
+	// gotTokenPoolVersion records the pool version the changeset passed to the adapter, so a test can
+	// assert the resolved version actually reaches it.
+	gotTokenPoolVersion *semver.Version
 }
 
 func (ma *transfersTest_MockTokenAdapter) AddressRefToBytes(ref datastore.AddressRef) ([]byte, error) {
@@ -73,6 +76,7 @@ func (ma *transfersTest_MockTokenAdapter) ConfigureTokenForTransfersSequence() *
 		semver.MustParse("1.0.0"),
 		"Mock sequence for testing token configuration",
 		func(bundle cldf_ops.Bundle, deps cldf_chain.BlockChains, input tokens.ConfigureTokenForTransfersInput) (sequences.OnChainOutput, error) {
+			ma.gotTokenPoolVersion = input.TokenPoolVersion
 			if ma.sequenceErrorMsg != "" {
 				return sequences.OnChainOutput{}, errors.New(ma.sequenceErrorMsg)
 			}
@@ -847,6 +851,10 @@ func TestConfigureTokensForTransfers_Apply(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+			require.NotNil(t, mockAdapter.gotTokenPoolVersion,
+				"the changeset must pass the resolved pool version to the adapter")
+			require.Equal(t, tt.cfg.Tokens[0].TokenPoolRef.Version, mockAdapter.gotTokenPoolVersion,
+				"the adapter must receive the version of the pool ref the changeset resolved")
 
 			// Validate output
 			require.Len(t, out.MCMSTimelockProposals, 1)
