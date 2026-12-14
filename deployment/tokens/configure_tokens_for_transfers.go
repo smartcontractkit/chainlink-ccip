@@ -403,6 +403,7 @@ func processTokenConfigForChain(e cldf.Environment, cfg map[uint64]TokenTransfer
 					return nil, nil, nil, fmt.Errorf("failed to derive remote pool counterpart for remote chain selector %d: %w", remoteSelector, err)
 				}
 
+				remoteTokenBytes = common.LeftPadBytes(remoteTokenBytes, 32)
 				var rc RemoteChainConfig[[]byte, string]
 				if rc, ok = remoteChains[remoteSelector]; ok {
 					if len(rc.RemoteToken) == 0 && len(rc.RemotePool) == 0 {
@@ -889,7 +890,8 @@ func ApplyTokenTransferFeeConfigOnFeeQuoter(
 
 // deriveTokenCounterpart returns the bytes a local pool stores as its remote
 // token: DeriveTokenCounterpart when the adapter provides one, else the native
-// token bytes unchanged. Remote POOL entries always use AddressRefToBytes.
+// token bytes unchanged. Remote POOL entries store DeriveTokenPoolCounterpart's
+// output.
 func deriveTokenCounterpart(e cldf.Environment, chainSelector uint64, adapter TokenAdapter, nativePool, nativeToken []byte) ([]byte, error) {
 	if d, ok := adapter.(TokenCounterpartDeriver); ok {
 		return d.DeriveTokenCounterpart(e, chainSelector, nativePool, nativeToken)

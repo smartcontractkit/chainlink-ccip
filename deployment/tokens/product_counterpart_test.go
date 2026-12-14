@@ -3,20 +3,14 @@ package tokens
 import (
 	"testing"
 
-	"github.com/smartcontractkit/chainlink-deployments-framework/datastore"
 	cldf "github.com/smartcontractkit/chainlink-deployments-framework/deployment"
 	"github.com/stretchr/testify/require"
 )
 
-// stubCounterpartAdapter is the minimum surface deriveTokenCounterpart touches:
-// the encoding method, over a nil TokenAdapter (no other method is called on
-// this path).
+// stubCounterpartAdapter satisfies TokenAdapter via embedding; deriveTokenCounterpart
+// calls no other method on the fallback path.
 type stubCounterpartAdapter struct {
 	TokenAdapter
-}
-
-func (stubCounterpartAdapter) AddressRefToBytes(ref datastore.AddressRef) ([]byte, error) {
-	return []byte(ref.Address), nil
 }
 
 type stubCounterpartDeriver struct {
@@ -29,8 +23,7 @@ func (stubCounterpartDeriver) DeriveTokenCounterpart(_ cldf.Environment, _ uint6
 
 // TestDeriveTokenCounterpart pins the remote-token slot's encoding seam: the
 // destination-side form wins when the adapter implements TokenCounterpartDeriver;
-// every other adapter (and the remote POOL slot, which always uses
-// AddressRefToBytes) keeps the native token bytes.
+// every other adapter keeps the native token bytes.
 func TestDeriveTokenCounterpart(t *testing.T) {
 	nativeToken := []byte("0xdeadbeef")
 	nativePool := []byte("0xpool")
