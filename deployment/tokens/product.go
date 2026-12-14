@@ -250,15 +250,17 @@ type TokenPoolMigrator interface {
 	GetRemotePools(e deployment.Environment, chainSelector uint64, poolAddr, tokenAddr []byte, remoteSelector uint64) ([][]byte, error)
 }
 
-// DestTokenBytesProvider is an OPTIONAL TokenAdapter extension for families
-// whose remote-token encoding differs from AddressRefToBytes: the remote POOL
-// slot always stores the native form, while the remote TOKEN slot may use a
-// family-specific destination encoding. Adapters that don't implement it keep
-// AddressRefToBytes for both slots.
-type DestTokenBytesProvider interface {
-	// DestTokenRefToBytes converts a remote token AddressRef to the bytes the
-	// local pool stores as its remote token for sends to that family.
-	DestTokenRefToBytes(ref datastore.AddressRef) ([]byte, error)
+// TokenCounterpartDeriver is an OPTIONAL TokenAdapter extension, symmetric with
+// DeriveTokenPoolCounterpart, for families whose remote-token encoding differs
+// from AddressRefToBytes: the remote POOL slot always stores the native form,
+// while the remote TOKEN slot may use a family-specific destination encoding.
+// Adapters that don't implement it keep AddressRefToBytes for both slots.
+type TokenCounterpartDeriver interface {
+	// DeriveTokenCounterpart returns the bytes a local pool stores as its remote
+	// token for sends to this family. pool and token are the remote family's
+	// native AddressRefToBytes forms, in the same order as
+	// DeriveTokenPoolCounterpart.
+	DeriveTokenCounterpart(e deployment.Environment, chainSelector uint64, pool, token []byte) ([]byte, error)
 }
 
 // TokenAdapter defines the interface that each chain family + token pool version combo must implement to support cross-chain token configuration.
