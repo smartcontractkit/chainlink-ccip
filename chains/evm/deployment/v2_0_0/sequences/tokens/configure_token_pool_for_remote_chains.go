@@ -117,7 +117,8 @@ var ConfigureTokenPoolForRemoteChains = cldf_ops.NewSequence(
 		// Resolve every remote chain, then emit one batch for the pool so all applyChainUpdates and
 		// setRateLimitConfig writes are coalesced into a single call each.
 		plans := make([]remoteChainWrites, 0, len(input.RemoteChains))
-		for remoteChainSelector, remoteChainConfig := range input.RemoteChains {
+		for _, remoteChainSelector := range slices.Sorted(maps.Keys(input.RemoteChains)) {
+			remoteChainConfig := input.RemoteChains[remoteChainSelector]
 			_, alreadySupported := supportedSet[remoteChainSelector]
 			plan, err := resolveRemoteChainWrites(b, chain, ConfigureTokenPoolForRemoteChainInput{
 				ChainSelector:               input.ChainSelector,

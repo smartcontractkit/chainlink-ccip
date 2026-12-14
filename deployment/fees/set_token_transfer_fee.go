@@ -2,6 +2,8 @@ package fees
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -165,7 +167,8 @@ func makeApply(feeRegistry *FeeAdapterRegistry, mcmsRegistry *changesets.MCMSRea
 				feeGroups[groupKey].settings[dst.Selector] = dstSettings
 			}
 
-			for _, group := range feeGroups {
+			for _, groupKey := range slices.Sorted(maps.Keys(feeGroups)) {
+				group := feeGroups[groupKey]
 				if len(group.settings) == 0 {
 					continue
 				}

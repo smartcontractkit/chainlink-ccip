@@ -3,6 +3,8 @@ package tokens
 import (
 	"bytes"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
 	cldf_chain "github.com/smartcontractkit/chainlink-deployments-framework/chain"
@@ -27,7 +29,8 @@ var SetAllowedFinalityConfigForTokenPools = operations.NewSequence(
 		}
 
 		writes := make([]contract.WriteOutput, 0, len(input.Settings))
-		for pool, finalityConfig := range input.Settings {
+		for _, pool := range slices.Sorted(maps.Keys(input.Settings)) {
+			finalityConfig := input.Settings[pool]
 			if finalityConfig.IsZero() {
 				b.Logger.Warnf("skipping finality configuration for pool %s for src %d since finality config is zero", pool, input.Selector)
 				continue

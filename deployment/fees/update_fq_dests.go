@@ -2,6 +2,8 @@ package fees
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	chain_selectors "github.com/smartcontractkit/chain-selectors"
 
@@ -117,7 +119,8 @@ func makeFQDestsApply(feeRegistry *FeeAdapterRegistry, mcmsRegistry *changesets.
 				feeGroups[groupKey].settings[dst.Selector] = resolved
 			}
 
-			for _, group := range feeGroups {
+			for _, groupKey := range slices.Sorted(maps.Keys(feeGroups)) {
+				group := feeGroups[groupKey]
 				if len(group.settings) == 0 {
 					continue
 				}

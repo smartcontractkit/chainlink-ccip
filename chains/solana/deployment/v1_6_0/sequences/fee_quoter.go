@@ -1,7 +1,10 @@
 package sequences
 
 import (
+	"bytes"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/gagliardetto/solana-go"
@@ -33,8 +36,12 @@ var SetTokenTransferFeeConfig = cldf_ops.NewSequence(
 		if !ok {
 			return sequences.OnChainOutput{}, fmt.Errorf("solana chain with selector %d not found", input.Selector)
 		}
-		for dst, dstCfg := range input.RemoteChainConfigs {
-			for tok, feeCfg := range dstCfg {
+		for _, dst := range slices.Sorted(maps.Keys(input.RemoteChainConfigs)) {
+			dstCfg := input.RemoteChainConfigs[dst]
+			for _, tok := range slices.SortedFunc(maps.Keys(dstCfg), func(a, b solana.PublicKey) int {
+				return bytes.Compare(a[:], b[:])
+			}) {
+				feeCfg := dstCfg[tok]
 				out, err := operations.ExecuteOperation(b,
 					fqops.SetTokenTransferFeeConfig,
 					chain,
