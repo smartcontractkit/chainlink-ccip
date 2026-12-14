@@ -1,6 +1,7 @@
 package tokens_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1348,4 +1349,165 @@ func TestGetDefaultChainAgnosticTokenTransferFeeConfig_NoUnrequestedFee(t *testi
 	)
 	require.Equal(t, uint32(500), cfg.DefaultFinalityFeeUSDCents)
 	require.Equal(t, uint32(500), cfg.CustomFinalityFeeUSDCents)
+}
+
+// transfersTest_DeriveTokenCounterpartAdapter extends the mock adapter with the optional
+// TokenCounterpartDeriver. It records each call so a test can assert the deriver receives the remote
+// family's native pool/token bytes, and returns a distinguishable destination form.
+type transfersTest_DeriveTokenCounterpartAdapter struct {
+	*transfersTest_MockTokenAdapter
+	deriverCalls          []transfersTest_DeriveTokenCounterpartCall
+	decimalsTokens        [][]byte
+	poolCounterpartTokens [][]byte
+}
+
+type transfersTest_DeriveTokenCounterpartCall struct {
+	chainSelector uint64
+	pool, token   []byte
+}
+
+func (ma *transfersTest_DeriveTokenCounterpartAdapter) DeriveTokenCounterpart(
+	_ deployment.Environment, chainSelector uint64, pool, token []byte,
+) ([]byte, error) {
+	ma.deriverCalls = append(ma.deriverCalls, transfersTest_DeriveTokenCounterpartCall{
+		chainSelector: chainSelector,
+		pool:          pool,
+		token:         token,
+	})
+	// Distinct destination form longer than 32 bytes, so padding is a no-op and truncation fails.
+	return append(bytes.Repeat([]byte{'S'}, 56-len(token)), token...), nil
+}
+
+func (ma *transfersTest_DeriveTokenCounterpartAdapter) DeriveTokenDecimals(
+	_ deployment.Environment, _ uint64, _ datastore.AddressRef, token []byte,
+) (uint8, error) {
+	ma.decimalsTokens = append(ma.decimalsTokens, token)
+	return 18, nil
+}
+
+func (ma *transfersTest_DeriveTokenCounterpartAdapter) DeriveTokenPoolCounterpart(
+	_ deployment.Environment, _ uint64, tokenPool, token []byte,
+) ([]byte, error) {
+	ma.poolCounterpartTokens = append(ma.poolCounterpartTokens, token)
+	// Distinguishable counterpart form so the test can tell the deriver saw the native pool, not this.
+	return append([]byte("pda:"), tokenPool...), nil
+}
+
+// TestConfigureTokensForTransfers_DeriveTokenCounterpart pins the remote-token slot seam on the
+// forward path: when the remote adapter implements TokenCounterpartDeriver, the emitted RemoteToken
+// is the destination form and the deriver receives the native pool/token bytes (so an argument-order
+// swap is caught).
+func TestConfigureTokensForTransfers_DeriveTokenCounterpart(t *testing.T) {
+	const (
+		chainA         = 5009297550715157269
+		chainB         = 15971525489660198786
+		deriverVersion = "1.7.0"
+	)
+	ver := semver.MustParse(deriverVersion)
+
+	tokenRegistry := tokens.GetTokenAdapterRegistry()
+	// Fresh version so this adapter is isolated from the shared mock registered at 1.0.0/1.5.x.
+	// Register first (idempotent), then fetch the actually-registered adapter so the test is
+	// repeatable under -count>1 and its recorder is reset.
+	tokenRegistry.RegisterTokenAdapter("evm", ver, &transfersTest_DeriveTokenCounterpartAdapter{
+		transfersTest_MockTokenAdapter: &transfersTest_MockTokenAdapter{},
+	})
+	registered, ok := tokenRegistry.GetTokenAdapter("evm", ver)
+	require.True(t, ok)
+	deriverAdapter, ok := registered.(*transfersTest_DeriveTokenCounterpartAdapter)
+	require.True(t, ok)
+	deriverAdapter.deriverCalls = nil
+	deriverAdapter.decimalsTokens = nil
+	deriverAdapter.poolCounterpartTokens = nil
+	tokenRegistry.RegisterTokenRefResolver("evm", deriverAdapter)
+	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(chain_selectors.FamilyEVM, transfersTest_IdentityNormalizer{})
+	changesets.GetRegistry().RegisterMCMSReader("evm", &MockReader{})
+
+	ds := datastore.NewMemoryDataStore()
+	for _, chain := range []uint64{chainA, chainB} {
+		for _, ref := range []datastore.AddressRef{
+			{ChainSelector: chain, Address: fmt.Sprintf("%d-token-pool", chain), Type: "TokenPool", Version: ver, Qualifier: "default"},
+			{ChainSelector: chain, Address: fmt.Sprintf("%d-registry", chain), Type: "Registry", Version: ver},
+			{ChainSelector: chain, Address: fmt.Sprintf("%d-token", chain), Type: "Token", Version: ver},
+			{ChainSelector: chain, Address: fmt.Sprintf("%d-mcm", chain), Type: "MCM", Version: ver},
+			{ChainSelector: chain, Address: fmt.Sprintf("%d-timelock", chain), Type: "Timelock", Version: ver},
+		} {
+			require.NoError(t, ds.Addresses().Add(ref))
+		}
+	}
+
+	lggr, err := logger.New()
+	require.NoError(t, err)
+	bundle := cldf_ops.NewBundle(func() context.Context { return context.Background() }, lggr, cldf_ops.NewMemoryReporter())
+	env := deployment.Environment{OperationsBundle: bundle, Logger: lggr, DataStore: ds.Seal()}
+
+	remoteChain := func(chain uint64) tokens.RemoteChainConfig[*datastore.AddressRef, datastore.AddressRef] {
+		return tokens.RemoteChainConfig[*datastore.AddressRef, datastore.AddressRef]{
+			RemoteToken: &datastore.AddressRef{Type: "Token", Version: ver, ChainSelector: chain},
+			RemotePool:  &datastore.AddressRef{Type: "TokenPool", Version: ver, ChainSelector: chain, Qualifier: "default"},
+			OutboundRateLimiterConfig: &tokens.RateLimiterConfigFloatInput{
+				IsEnabled: true, Capacity: 1000, Rate: 100,
+			},
+		}
+	}
+
+	cfg := tokens.ConfigureTokensForTransfersConfig{
+		Tokens: []tokens.TokenTransferConfig{
+			{
+				ChainSelector: chainA,
+				TokenPoolRef:  datastore.AddressRef{Type: "TokenPool", Version: ver, ChainSelector: chainA, Qualifier: "default"},
+				RegistryRef:   datastore.AddressRef{Type: "Registry", Version: ver, ChainSelector: chainA},
+				RemoteChains:  map[uint64]tokens.RemoteChainConfig[*datastore.AddressRef, datastore.AddressRef]{chainB: remoteChain(chainB)},
+			},
+			{
+				ChainSelector: chainB,
+				TokenPoolRef:  datastore.AddressRef{Type: "TokenPool", Version: ver, ChainSelector: chainB, Qualifier: "default"},
+				RegistryRef:   datastore.AddressRef{Type: "Registry", Version: ver, ChainSelector: chainB},
+				RemoteChains:  map[uint64]tokens.RemoteChainConfig[*datastore.AddressRef, datastore.AddressRef]{chainA: remoteChain(chainA)},
+			},
+		},
+		MCMS: basicMCMSInput,
+	}
+
+	changeset := tokens.ConfigureTokensForTransfers(tokenRegistry, changesets.GetRegistry())
+	out, err := changeset.Apply(env, cfg)
+	require.NoError(t, err)
+
+	// The mock sequence records the emitted RemoteToken in the transaction data. The deriver returns
+	// a 56-byte destination form, so padding to 32 is a no-op and any truncation to 32 would fail.
+	nativeToken := []byte("mocked-remote-token-address")
+	wantStoredToken := append(bytes.Repeat([]byte{'S'}, 56-len(nativeToken)), nativeToken...)
+	require.Len(t, out.MCMSTimelockProposals, 1)
+	require.Len(t, out.MCMSTimelockProposals[0].Operations, 2)
+	poolToByRemote := map[uint64]string{}
+	for _, op := range out.MCMSTimelockProposals[0].Operations {
+		require.Equal(t, wantStoredToken, op.Transactions[0].Data,
+			"emitted RemoteToken must be the deriver's destination form")
+		require.Len(t, op.Transactions[0].Data, 56)
+		poolToByRemote[uint64(op.ChainSelector)] = op.Transactions[0].To
+	}
+	// The pool slot goes through DeriveTokenPoolCounterpart; the deriver must still see the native pool.
+	require.Equal(t, "pda:5009297550715157269-token-pool", poolToByRemote[chainA])
+	require.Equal(t, "pda:15971525489660198786-token-pool", poolToByRemote[chainB])
+
+	// The deriver must receive the native pool/token bytes, not the destination form.
+	require.Len(t, deriverAdapter.deriverCalls, 2)
+	poolByRemote := map[uint64]string{}
+	for _, call := range deriverAdapter.deriverCalls {
+		require.Equal(t, nativeToken, call.token,
+			"deriver must receive the native AddressRefToBytes token bytes")
+		poolByRemote[call.chainSelector] = string(call.pool)
+	}
+	require.Equal(t, "15971525489660198786-token-pool", poolByRemote[chainB])
+	require.Equal(t, "5009297550715157269-token-pool", poolByRemote[chainA])
+
+	// Decimals and pool derivation must also receive the native token bytes.
+	require.Len(t, deriverAdapter.decimalsTokens, 2)
+	for _, tok := range deriverAdapter.decimalsTokens {
+		require.Equal(t, nativeToken, tok, "DeriveTokenDecimals must receive native token bytes")
+	}
+	require.Len(t, deriverAdapter.poolCounterpartTokens, 2)
+	for _, tok := range deriverAdapter.poolCounterpartTokens {
+		require.Equal(t, nativeToken, tok, "DeriveTokenPoolCounterpart must receive native token bytes")
+	}
 }
