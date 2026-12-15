@@ -1432,6 +1432,16 @@ func TestConfigureTokensForTransfers_DeriveTokenCounterpart(t *testing.T) {
 	deriverAdapter.deriverCalls = nil
 	deriverAdapter.decimalsTokens = nil
 	deriverAdapter.poolCounterpartTokens = nil
+	// The resolver registry is process-global and this test must be its only writer for "evm": an earlier
+	// test's resolver would otherwise be reused (previously silently, now a duplicate-registration panic).
+	// Both registries are process-global and duplicate registrations panic, so this test owns both slots
+	// while it runs and leaves them clean for whatever runs next.
+	tokenRegistry.ResetTokenRefResolversForTest()
+	deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
+	t.Cleanup(func() {
+		tokens.GetTokenAdapterRegistry().ResetTokenRefResolversForTest()
+		deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
+	})
 	tokenRegistry.RegisterTokenRefResolver("evm", deriverAdapter)
 	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(chain_selectors.FamilyEVM, transfersTest_IdentityNormalizer{})
 	changesets.GetRegistry().RegisterMCMSReader("evm", &MockReader{})
