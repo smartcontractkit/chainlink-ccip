@@ -16,6 +16,7 @@ import (
 	v150adapters "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_5_0/adapters"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_5_0/operations/token_admin_registry"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/advanced_pool_hooks"
+	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/siloed_lock_release_token_pool"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/token_pool"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/tokens"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils"
@@ -40,9 +41,20 @@ type ConfigureTokenPoolForRemoteChainsInput struct {
 	SkipActivePoolSupportedChainsCheck bool
 }
 
+// MaxRemoteChainsPerBatch bounds how many remote chains are coalesced into a single MCMS batch.
+//
+// The timelock executes a batch as one transaction, so the coalesced applyChainUpdates /
+// setRateLimitConfig / fee writes must fit within the per-transaction gas cap (Ethereum's is
+// 2^24 ≈ 16.78M since EIP-7825; some chains cap lower). A migration-sized remote (fee config,
+// fast-finality limits, the legacy remote pools and CCV updates) measured ~0.9M gas, and
+// TestConfigureTokenPoolForRemoteChains_GasFitsInBatch asserts a full batch stays under 60% of the
+// cap to leave room for the timelock's own overhead. Raise this only alongside a re-measurement.
+const MaxRemoteChainsPerBatch = 10
+
 // ConfigureTokenPoolForRemoteChains runs the supported-chains check once (when registry/token set),
-// then resolves a plan per remote chain and emits a single coalesced batch (one applyChainUpdates
-// and one setRateLimitConfig) for the pool.
+// then resolves a plan per remote chain and emits coalesced batches for the pool: one
+// applyChainUpdates and one setRateLimitConfig per batch, with at most MaxRemoteChainsPerBatch
+// remotes per batch.
 var ConfigureTokenPoolForRemoteChains = cldf_ops.NewSequence(
 	"configure-token-pool-for-remote-chains",
 	semver.MustParse("2.0.0"),
@@ -102,6 +114,40 @@ var ConfigureTokenPoolForRemoteChains = cldf_ops.NewSequence(
 			}
 		}
 
+		// A SiloedLockReleaseTokenPool holds no liquidity itself: lockOrBurn/releaseOrMint go through
+		// the ERC20LockBox mapped to the remote chain, and a chain with no lockbox reverts with
+		// LockBoxNotConfigured on its first transfer rather than at configuration time. Warn (do not
+		// fail) when a configured remote has no lockbox: a later changeset in the same merged proposal
+		// may add the lockboxes, so this is a signal rather than a hard error.
+		//
+		// getAllLockBoxConfigs only exists on the siloed pool, so a failing call means this is some
+		// other pool type and the check does not apply.
+		lockBoxConfigsReport, err := cldf_ops.ExecuteOperation(b, siloed_lock_release_token_pool.GetAllLockBoxConfigs, chain, evm_contract.FunctionInput[struct{}]{
+			ChainSelector: input.ChainSelector,
+			Address:       input.TokenPoolAddress,
+		}, cldf_ops.WithForceExecute[evm_contract.FunctionInput[struct{}], evm.Chain]())
+		if err == nil {
+			withLockBox := make(map[uint64]struct{}, len(lockBoxConfigsReport.Output))
+			for _, cfg := range lockBoxConfigsReport.Output {
+				if cfg.LockBox != (common.Address{}) {
+					withLockBox[cfg.RemoteChainSelector] = struct{}{}
+				}
+			}
+			var missingLockBoxes []uint64
+			for remoteChainSelector := range input.RemoteChains {
+				if _, ok := withLockBox[remoteChainSelector]; !ok {
+					missingLockBoxes = append(missingLockBoxes, remoteChainSelector)
+				}
+			}
+			if len(missingLockBoxes) > 0 {
+				slices.Sort(missingLockBoxes)
+				b.Logger.Warnf(
+					"siloed lock release pool %s on chain %d has no lock box configured for remote chains %v; configure one (for an existing pool, the evm_siloed_lock_release_pool_configure_lock_boxes changeset) or transfers will revert with LockBoxNotConfigured",
+					input.TokenPoolAddress, input.ChainSelector, missingLockBoxes,
+				)
+			}
+		}
+
 		supportedChainsReport, err := cldf_ops.ExecuteOperation(b, token_pool.GetSupportedChains, chain, evm_contract.FunctionInput[struct{}]{
 			ChainSelector: input.ChainSelector,
 			Address:       input.TokenPoolAddress,
@@ -136,24 +182,34 @@ var ConfigureTokenPoolForRemoteChains = cldf_ops.NewSequence(
 			plans = append(plans, plan)
 		}
 
-		writes, err := emitRemoteChainWrites(b, chain, input.TokenPoolAddress, plans)
-		if err != nil {
-			return sequences.OnChainOutput{}, err
+		// Emit one batch per chunk of remotes so a single timelock transaction stays within the
+		// per-transaction gas cap (see MaxRemoteChainsPerBatch). A chunk is self-contained: every
+		// write for a remote stays in the same batch as its applyChainUpdates.
+		var batchOps []mcms_types.BatchOperation
+		for chunk := range slices.Chunk(plans, MaxRemoteChainsPerBatch) {
+			writes, err := emitRemoteChainWrites(b, chain, input.TokenPoolAddress, chunk)
+			if err != nil {
+				return sequences.OnChainOutput{}, err
+			}
+			if len(writes) == 0 {
+				continue
+			}
+			batchOp, err := evm_contract.NewBatchOperationFromWrites(writes)
+			if err != nil {
+				return sequences.OnChainOutput{}, fmt.Errorf("failed to create batch operation from writes: %w", err)
+			}
+			batchOps = append(batchOps, batchOp)
 		}
-		if len(writes) == 0 {
+		if len(batchOps) == 0 {
 			return sequences.OnChainOutput{}, nil
 		}
-		batchOp, err := evm_contract.NewBatchOperationFromWrites(writes)
-		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to create batch operation from writes: %w", err)
-		}
 
-		return sequences.OnChainOutput{BatchOps: []mcms_types.BatchOperation{batchOp}}, nil
+		return sequences.OnChainOutput{BatchOps: batchOps}, nil
 	},
 )
 
 // remoteChainWrites is the resolved, not-yet-emitted output for one remote chain. The
-// applyChainUpdates and setRateLimitConfig writes are coalesced across remote chains by
+// applyChainUpdates, setRateLimitConfig and fee writes are coalesced across remote chains by
 // emitRemoteChainWrites; the remaining writes are emitted verbatim.
 type remoteChainWrites struct {
 	removes       []uint64
@@ -164,9 +220,9 @@ type remoteChainWrites struct {
 }
 
 // emitRemoteChainWrites coalesces the resolved remote-chain writes: one applyChainUpdates call
-// carrying every added/removed chain, one setRateLimitConfig call carrying every rate-limit arg,
-// then the remaining writes. Callers pass one plan for a single remote chain, or many to batch a
-// whole pool.
+// carrying every added/removed chain, one setRateLimitConfig call carrying every rate-limit arg, one
+// applyTokenTransferFeeConfigUpdates call carrying every fee arg, then the remaining writes. Callers
+// pass one plan for a single remote chain, or many to batch a whole pool.
 func emitRemoteChainWrites(b cldf_ops.Bundle, chain evm.Chain, tokenPoolAddress common.Address, plans []remoteChainWrites) ([]evm_contract.WriteOutput, error) {
 	var (
 		removes       []uint64
@@ -207,14 +263,19 @@ func emitRemoteChainWrites(b cldf_ops.Bundle, chain evm.Chain, tokenPoolAddress 
 		writes = append(writes, *report)
 	}
 
+	var feeArgs token_pool.ApplyTokenTransferFeeConfigUpdatesArgs
 	for _, plan := range plans {
 		if plan.feeArgs == nil {
 			continue
 		}
+		feeArgs.TokenTransferFeeConfigArgs = append(feeArgs.TokenTransferFeeConfigArgs, plan.feeArgs.TokenTransferFeeConfigArgs...)
+		feeArgs.DisableTokenTransferFeeConfigs = append(feeArgs.DisableTokenTransferFeeConfigs, plan.feeArgs.DisableTokenTransferFeeConfigs...)
+	}
+	if len(feeArgs.TokenTransferFeeConfigArgs) > 0 || len(feeArgs.DisableTokenTransferFeeConfigs) > 0 {
 		report, err := cldf_ops.ExecuteOperation(b, token_pool.ApplyTokenTransferFeeConfigUpdates, chain, evm_contract.FunctionInput[token_pool.ApplyTokenTransferFeeConfigUpdatesArgs]{
 			ChainSelector: chain.Selector,
 			Address:       tokenPoolAddress,
-			Args:          *plan.feeArgs,
+			Args:          feeArgs,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("failed to apply token transfer fee config updates: %w", err)
@@ -222,6 +283,11 @@ func emitRemoteChainWrites(b cldf_ops.Bundle, chain evm.Chain, tokenPoolAddress 
 		writes = append(writes, report.Output)
 	}
 
+	// otherWrites (CCV config, addRemotePool) are emitted last, after applyChainUpdates /
+	// setRateLimitConfig / fee updates. That differs from the previous one-call-per-remote ordering,
+	// where CCV updates preceded applyChainUpdates, and is intentional: applyCCVConfigUpdates does not
+	// depend on the lane existing, the timelock batch is atomic, and with a deployer key the writes run
+	// at resolve time anyway.
 	return append(writes, otherWrites...), nil
 }
 

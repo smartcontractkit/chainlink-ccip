@@ -34,11 +34,11 @@ const (
 
 // setupSiloedPoolDeps stands up a simulated chain with the contracts the siloed pool constructor
 // needs, and returns the base input the tests then vary.
-func setupSiloedPoolDeps(t *testing.T, chainSel uint64) (*deployment.Environment, tokens.DeployTokenPoolInput) {
+func setupSiloedPoolDeps(t *testing.T, chainSel uint64, opts ...environment.LoadOpt) (*deployment.Environment, tokens.DeployTokenPoolInput) {
 	t.Helper()
 
 	e, err := environment.New(t.Context(),
-		environment.WithEVMSimulated(t, []uint64{chainSel}),
+		append([]environment.LoadOpt{environment.WithEVMSimulated(t, []uint64{chainSel})}, opts...)...,
 	)
 	require.NoError(t, err, "Failed to create environment")
 	require.NotNil(t, e, "Environment should be created")

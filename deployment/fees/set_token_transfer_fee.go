@@ -132,6 +132,9 @@ func makeApply(feeRegistry *FeeAdapterRegistry, mcmsRegistry *changesets.MCMSRea
 				if err != nil {
 					return cldf.ChangesetOutput{}, fmt.Errorf("failed to get fee contract ref for src %d and dst %d: %w", src.Selector, dst.Selector, err)
 				}
+				if feeQuoterRef.Version == nil {
+					return cldf.ChangesetOutput{}, fmt.Errorf("fee contract ref for src %d and dst %d has no version", src.Selector, dst.Selector)
+				}
 				feeQuoterAdp, ok := feeRegistry.GetFeeAdapter(srcFamily, feeQuoterRef.Version)
 				if !ok {
 					return cldf.ChangesetOutput{}, fmt.Errorf("no fee adapter found for chain family %s and version %s", srcFamily, feeQuoterRef.Version.String())

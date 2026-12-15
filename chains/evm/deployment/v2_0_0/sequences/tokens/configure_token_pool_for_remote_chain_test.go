@@ -1,12 +1,14 @@
 package tokens_test
 
 import (
+	"fmt"
 	"math/big"
 	"testing"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap/zapcore"
 
 	"github.com/smartcontractkit/chainlink-ccip/deployment/finality"
 	"github.com/smartcontractkit/chainlink-deployments-framework/chain/evm"
@@ -30,6 +32,7 @@ import (
 	"github.com/smartcontractkit/chainlink-deployments-framework/deployment"
 	"github.com/smartcontractkit/chainlink-deployments-framework/engine/test/environment"
 	"github.com/smartcontractkit/chainlink-deployments-framework/operations"
+	"github.com/smartcontractkit/chainlink-deployments-framework/pkg/logger"
 
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/create2_factory"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/token_pool"
@@ -902,6 +905,16 @@ func applyChainUpdatesArgsFromReports(reports []operations.Report[any, any]) []t
 	return out
 }
 
+func applyTokenTransferFeeConfigArgsFromReports(reports []operations.Report[any, any]) []token_pool.ApplyTokenTransferFeeConfigUpdatesArgs {
+	var out []token_pool.ApplyTokenTransferFeeConfigUpdatesArgs
+	for _, r := range reports {
+		if in, ok := r.Input.(contract_utils.FunctionInput[token_pool.ApplyTokenTransferFeeConfigUpdatesArgs]); ok {
+			out = append(out, in.Args)
+		}
+	}
+	return out
+}
+
 // TestConfigureTokenPoolForRemoteChain_DefaultRateLimitDedup verifies that adding a remote chain
 // writes the default (fastFinality=false) rate-limit bucket through applyChainUpdates only, while a
 // fast-finality bucket still requires a separate setRateLimitConfig call.
@@ -1001,11 +1014,13 @@ func TestConfigureTokenPoolForRemoteChains_BatchesApplyChainUpdates(t *testing.T
 	result := deployTokenAndPoolViaExpansion(t, e, chainSel, chainReport.Output.Addresses)
 
 	remoteCfg := func(token, pool byte) tokens_core.RemoteChainConfig[[]byte, string] {
+		feeCfg := (tokens_core.PartialTokenTransferFeeConfig{}).Populate(testsetup.CreateBasicTokenTransferFeeConfig())
 		return tokens_core.RemoteChainConfig[[]byte, string]{
 			RemoteToken:               common.LeftPadBytes([]byte{token}, 32),
 			RemotePool:                common.LeftPadBytes([]byte{pool}, 32),
 			InboundRateLimiterConfig:  testsetup.CreateRateLimiterConfigFloatInput(200, 2000),
 			OutboundRateLimiterConfig: testsetup.CreateRateLimiterConfigFloatInput(100, 1000),
+			TokenTransferFeeConfig:    &feeCfg,
 		}
 	}
 
@@ -1026,11 +1041,23 @@ func TestConfigureTokenPoolForRemoteChains_BatchesApplyChainUpdates(t *testing.T
 	adds := applyChainUpdatesArgsFromReports(report.ExecutionReports)
 	require.Len(t, adds, 1, "expected a single applyChainUpdates call for the pool")
 	require.Len(t, adds[0].ChainsToAdd, 2, "both remote chains should be added in one call")
+
+	fees := applyTokenTransferFeeConfigArgsFromReports(report.ExecutionReports)
+	require.Len(t, fees, 1, "expected a single applyTokenTransferFeeConfigUpdates call for the pool")
+	require.Len(t, fees[0].TokenTransferFeeConfigArgs, 2, "both remote chains' fee configs should be merged into one call")
 }
 
 // deployChainAndPoolForRemoteChainTest deploys the chain contracts plus a test token/pool and
 // returns the environment and pool address.
 func deployChainAndPoolForRemoteChainTest(t *testing.T, chainSel uint64) (*deployment.Environment, common.Address) {
+	t.Helper()
+	e, result := deployChainAndPoolAndHooksForRemoteChainTest(t, chainSel)
+	return e, result.TokenPoolAddress
+}
+
+// deployChainAndPoolAndHooksForRemoteChainTest is deployChainAndPoolForRemoteChainTest but also
+// returns the deployed AdvancedPoolHooks address, for tests that exercise CCV configuration.
+func deployChainAndPoolAndHooksForRemoteChainTest(t *testing.T, chainSel uint64) (*deployment.Environment, tokenExpansionResult) {
 	t.Helper()
 	e, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{chainSel}))
 	require.NoError(t, err, "Failed to create environment")
@@ -1059,7 +1086,7 @@ func deployChainAndPoolForRemoteChainTest(t *testing.T, chainSel uint64) (*deplo
 	require.NoError(t, err, "ExecuteSequence should not error")
 
 	result := deployTokenAndPoolViaExpansion(t, e, chainSel, chainReport.Output.Addresses)
-	return e, result.TokenPoolAddress
+	return e, result
 }
 
 // TestConfigureTokenPoolForRemoteChains_ReAddRestoresFastFinality verifies that when a supported
@@ -1115,4 +1142,169 @@ func fastFinalityEnabled(t *testing.T, e *deployment.Environment, chainSel uint6
 	}, operations.WithForceExecute[contract_utils.FunctionInput[token_pool.GetCurrentRateLimiterStateArgs], evm.Chain]())
 	require.NoError(t, err, "failed to read fast-finality rate limiter state")
 	return report.Output.OutboundRateLimiterState.IsEnabled && report.Output.InboundRateLimiterState.IsEnabled
+}
+
+// TestConfigureTokenPoolForRemoteChains_WarnsOnMissingLockBox verifies that configuring a siloed
+// pool for a remote that has no lockbox only warns (does not fail), so a merged proposal that adds
+// the lockboxes in a later changeset is not blocked.
+func TestConfigureTokenPoolForRemoteChains_WarnsOnMissingLockBox(t *testing.T) {
+	chainSel := uint64(5009297550715157269)
+
+	lggr, logs := logger.TestObserved(t, zapcore.WarnLevel)
+	e, poolInput := setupSiloedPoolDeps(t, chainSel, environment.WithLogger(lggr))
+	// Lockbox for chain A only; chain B is intentionally left without one.
+	poolInput.LockBoxGroups = [][]uint64{{siloedRemoteChainA}}
+
+	poolReport, err := operations.ExecuteSequence(
+		e.OperationsBundle,
+		tokens.DeploySiloedLockReleaseTokenPool,
+		e.BlockChains.EVMChains()[chainSel],
+		poolInput,
+	)
+	require.NoError(t, err, "Failed to deploy siloed pool")
+	poolAddress := common.HexToAddress(poolReport.Output.Addresses[0].Address)
+
+	remoteCfg := tokens_core.RemoteChainConfig[[]byte, string]{
+		RemoteToken:               common.LeftPadBytes(common.FromHex("0x123"), 32),
+		RemotePool:                common.LeftPadBytes(common.FromHex("0x456"), 32),
+		InboundRateLimiterConfig:  testsetup.CreateRateLimiterConfigFloatInput(200, 2000),
+		OutboundRateLimiterConfig: testsetup.CreateRateLimiterConfigFloatInput(100, 1000),
+	}
+
+	_, err = operations.ExecuteSequence(
+		testsetup.BundleWithFreshReporter(e.OperationsBundle),
+		tokens.ConfigureTokenPoolForRemoteChains,
+		e.BlockChains.EVMChains()[chainSel],
+		tokens.ConfigureTokenPoolForRemoteChainsInput{
+			ChainSelector:    chainSel,
+			TokenPoolAddress: poolAddress,
+			RemoteChains: map[uint64]tokens_core.RemoteChainConfig[[]byte, string]{
+				siloedRemoteChainA: remoteCfg,
+				siloedRemoteChainB: remoteCfg,
+			},
+		},
+	)
+	require.NoError(t, err, "a remote with no lock box should warn, not fail")
+
+	missing := logs.FilterMessageSnippet("has no lock box configured for remote chains").All()
+	require.Len(t, missing, 1, "expected a warning naming the remote without a lock box")
+	require.Contains(t, missing[0].Message, fmt.Sprint(siloedRemoteChainB),
+		"the warning should name the remote chain that has no lock box")
+}
+
+// TestConfigureTokenPoolForRemoteChains_GasFitsInBatch pins MaxRemoteChainsPerBatch to a measured
+// value: a full batch of remotes, each carrying a fee config, fast-finality limits and the legacy
+// remote pools of a typical migration, must fit within Ethereum's per-transaction gas cap (EIP-7825,
+// 2^24). If the writes grow, this fails instead of shipping a batch that can never execute.
+func TestConfigureTokenPoolForRemoteChains_GasFitsInBatch(t *testing.T) {
+	const (
+		eip7825TxGasCap      = 1 << 24 // 16,777,216
+		gasHeadroomPercent   = 60      // leave room for the timelock's own overhead
+		remotePoolsPerRemote = 3       // the new remote pool plus two carried over by a migration
+	)
+
+	chainSel := uint64(5009297550715157269)
+	e, result := deployChainAndPoolAndHooksForRemoteChainTest(t, chainSel)
+	evmChain := e.BlockChains.EVMChains()[chainSel]
+
+	remotes := make(map[uint64]tokens_core.RemoteChainConfig[[]byte, string], tokens.MaxRemoteChainsPerBatch)
+	for i := 0; i < tokens.MaxRemoteChainsPerBatch; i++ {
+		fee := (tokens_core.PartialTokenTransferFeeConfig{}).Populate(testsetup.CreateBasicTokenTransferFeeConfig())
+		cfg := tokens_core.RemoteChainConfig[[]byte, string]{
+			RemoteToken:                     common.LeftPadBytes([]byte{byte(i + 1), 0xAA}, 32),
+			RemotePool:                      common.LeftPadBytes([]byte{byte(i + 1), 0xBB}, 32),
+			RemoteDecimals:                  18,
+			InboundRateLimiterConfig:        testsetup.CreateRateLimiterConfigFloatInput(200, 2000),
+			OutboundRateLimiterConfig:       testsetup.CreateRateLimiterConfigFloatInput(100, 1000),
+			OutboundRateLimits:              []tokens_core.RateLimitConfig{{RateLimit: tokens_core.RateLimiterConfigFloatInput{IsEnabled: true, Capacity: 1000, Rate: 100}, FastFinality: true}},
+			InboundRateLimits:               []tokens_core.RateLimitConfig{{RateLimit: tokens_core.RateLimiterConfigFloatInput{IsEnabled: true, Capacity: 2000, Rate: 200}, FastFinality: true}},
+			TokenTransferFeeConfig:          &fee,
+			OutboundCCVs:                    []string{"0x789"},
+			InboundCCVs:                     []string{"0xabc"},
+			OutboundCCVsToAddAboveThreshold: []string{"0xdef"},
+			InboundCCVsToAddAboveThreshold:  []string{"0xace"},
+		}
+		for p := 1; p < remotePoolsPerRemote; p++ {
+			cfg.MigrationMetadata.LegacyRemotePools = append(cfg.MigrationMetadata.LegacyRemotePools,
+				common.LeftPadBytes([]byte{byte(i + 1), byte(p), 0xCC}, 32))
+		}
+		remotes[uint64(1_000_000+i)] = cfg
+	}
+
+	report, err := operations.ExecuteSequence(
+		testsetup.BundleWithFreshReporter(e.OperationsBundle), tokens.ConfigureTokenPoolForRemoteChains,
+		evmChain,
+		tokens.ConfigureTokenPoolForRemoteChainsInput{
+			ChainSelector:     chainSel,
+			TokenPoolAddress:  result.TokenPoolAddress,
+			AdvancedPoolHooks: result.AdvancedHooksAddress,
+			RemoteChains:      remotes,
+		},
+	)
+	require.NoError(t, err, "ExecuteSequence should not error")
+
+	seen := map[string]bool{}
+	var total uint64
+	for _, r := range report.ExecutionReports {
+		out, ok := r.Output.(contract_utils.WriteOutput)
+		if !ok || out.ExecInfo == nil || seen[out.ExecInfo.Hash] {
+			continue
+		}
+		seen[out.ExecInfo.Hash] = true
+		receipt, err := evmChain.Client.TransactionReceipt(t.Context(), common.HexToHash(out.ExecInfo.Hash))
+		require.NoError(t, err, "failed to fetch receipt for %s", out.ExecInfo.Hash)
+		t.Logf("op=%s gas=%d", r.Def.ID, receipt.GasUsed)
+		total += receipt.GasUsed
+	}
+
+	t.Logf("total gas for %d remotes (%d remote pools each): %d (EIP-7825 cap %d, budget %d%%)",
+		tokens.MaxRemoteChainsPerBatch, remotePoolsPerRemote, total, eip7825TxGasCap, gasHeadroomPercent)
+	require.Less(t, total, uint64(eip7825TxGasCap)*gasHeadroomPercent/100,
+		"a full batch must leave headroom under Ethereum's per-transaction gas cap; lower MaxRemoteChainsPerBatch")
+}
+
+// TestConfigureTokenPoolForRemoteChains_ChunksLargeExpansions verifies that an expansion larger
+// than MaxRemoteChainsPerBatch is split into multiple self-contained chunks: one applyChainUpdates
+// per chunk, every remote added exactly once, and no chunk exceeding the per-batch bound.
+func TestConfigureTokenPoolForRemoteChains_ChunksLargeExpansions(t *testing.T) {
+	chainSel := uint64(5009297550715157269)
+	remoteCount := tokens.MaxRemoteChainsPerBatch + 1
+
+	e, pool := deployChainAndPoolForRemoteChainTest(t, chainSel)
+
+	remotes := make(map[uint64]tokens_core.RemoteChainConfig[[]byte, string], remoteCount)
+	for i := 0; i < remoteCount; i++ {
+		remotes[uint64(1_000_000+i)] = tokens_core.RemoteChainConfig[[]byte, string]{
+			RemoteToken:               common.LeftPadBytes([]byte{byte(i)}, 32),
+			RemotePool:                common.LeftPadBytes([]byte{byte(i + 1)}, 32),
+			InboundRateLimiterConfig:  testsetup.CreateRateLimiterConfigFloatInput(200, 2000),
+			OutboundRateLimiterConfig: testsetup.CreateRateLimiterConfigFloatInput(100, 1000),
+		}
+	}
+
+	report, err := operations.ExecuteSequence(
+		e.OperationsBundle, tokens.ConfigureTokenPoolForRemoteChains,
+		e.BlockChains.EVMChains()[chainSel],
+		tokens.ConfigureTokenPoolForRemoteChainsInput{
+			ChainSelector:    chainSel,
+			TokenPoolAddress: pool,
+			RemoteChains:     remotes,
+		},
+	)
+	require.NoError(t, err, "ExecuteSequence should not error")
+
+	adds := applyChainUpdatesArgsFromReports(report.ExecutionReports)
+	require.Len(t, adds, 2, "expected one applyChainUpdates call per chunk")
+
+	added := make(map[uint64]struct{}, remoteCount)
+	for _, args := range adds {
+		require.LessOrEqual(t, len(args.ChainsToAdd), tokens.MaxRemoteChainsPerBatch,
+			"a chunk must not exceed MaxRemoteChainsPerBatch")
+		for _, add := range args.ChainsToAdd {
+			_, dup := added[add.RemoteChainSelector]
+			require.False(t, dup, "remote %d added in more than one chunk", add.RemoteChainSelector)
+			added[add.RemoteChainSelector] = struct{}{}
+		}
+	}
+	require.Len(t, added, remoteCount, "every remote should be added exactly once across the chunks")
 }
