@@ -1634,11 +1634,10 @@ func selectTokenPoolRef(ds datastore.DataStore, chainSelector uint64, program so
 	}
 }
 
-// ResolveTokenRef accepts a token mint public key and resolves it to an AddressRef in the
-// datastore. It performs on-chain lookups to determine the token program and token symbol
-// (for qualifier) associated with the mint address. If the token ref can't be resolved or
-// if on-chain lookups fail, it returns an error. The qualifier is set to the token symbol
-// if it can be found on-chain, otherwise a sensible placeholder is used.
+// ResolveTokenRef accepts a token mint public key and builds an AddressRef from on-chain data. It
+// does not consult the datastore. It reads the mint's token program and, best effort, its Metaplex
+// symbol for the qualifier, falling back to "<mint>-<token program type>" when the symbol is
+// unavailable. It returns an error if the mint cannot be resolved on chain.
 func (a *SolanaAdapter) ResolveTokenRef(b cldf_ops.Bundle, chains cldf_chain.BlockChains, _ datastore.DataStore, chainSelector uint64, address string) (datastore.AddressRef, error) {
 	chain, ok := chains.SolanaChains()[chainSelector]
 	if !ok {

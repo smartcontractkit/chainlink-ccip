@@ -39,9 +39,10 @@ type ConfigureTokenPoolPerChain struct {
 
 // PoolConfigUpdate describes a partial configuration update for a single token pool.
 // Every field other than TokenPoolRef is optional: absent fields leave on-chain state
-// untouched. To clear an admin value, provide it explicitly (e.g. the zero address).
-// Router cannot be cleared: token pools revert on a zero router, and the chain adapter
-// rejects one up front.
+// untouched. To clear an admin value, provide it explicitly (e.g. the zero address);
+// Solana pools cannot clear the rate limit admin, and the Solana adapter rejects the
+// zero address. Router cannot be cleared: token pools revert on a zero router, and the
+// chain adapter rejects one up front.
 type PoolConfigUpdate struct {
 	// TokenPoolRef is a reference to the token pool in the datastore. For Solana, this must be
 	// the pool's config PDA, not the pool program ID: a Solana pool address is a program ID
@@ -56,9 +57,10 @@ type PoolConfigUpdate struct {
 	// Router, if set, is the desired router address for the pool, in the chain family's own
 	// address format. The chain adapter validates it and rejects the family's zero address.
 	//
-	// EVM only. Solana has a single router program per chain (it doubles as the OnRamp and the
-	// token admin registry) that is upgraded in place, so repointing a pool at a different
-	// router is not a meaningful operation there; the Solana adapter rejects a non-nil Router.
+	// EVM supports it. Solana v2 supports it too: the pool program's AdminUpdateTokenPool account
+	// is mutable and the adapter requires the pool owner to be the program upgrade authority.
+	// Solana v1.6 rejects it, because pool programs before solana-v1.6.2 declared that account
+	// without `mut`, so set_router would silently discard the write.
 	Router *string `yaml:"router,omitempty" json:"router,omitempty"`
 	// Remotes lists per-lane configuration updates.
 	Remotes []RemoteConfigUpdate `yaml:"remotes,omitempty" json:"remotes,omitempty"`

@@ -23,6 +23,9 @@ import (
 
 var _ tokensapi.TokenAdminRegistryManager = (*SolanaAdminRegistryManager)(nil)
 
+// SolanaAdminRegistryManager manages the legacy Solana token admin registry.
+// Consumers that need it must register it explicitly with RegisterTokenAdminRegistryManager.
+// Do not register it alongside the v2 Solana manager.
 type SolanaAdminRegistryManager struct{}
 
 func (a *SolanaAdminRegistryManager) GetActivePool(e deployment.Environment, chainSelector uint64, tokenRef datastore.AddressRef, overrides ...datastore.AddressRef) ([]byte, error) {

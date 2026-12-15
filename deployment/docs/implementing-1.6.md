@@ -198,7 +198,10 @@ func init() {
     v := utils.Version_1_0_0
     deploy.GetTransferOwnershipRegistry().RegisterAdapter(chain_selectors.FamilyMyChain, v, &MyTransferOwnershipAdapter{})
     changesets.GetRegistry().RegisterMCMSReader(chain_selectors.FamilyMyChain, &MyMCMSReader{})
-    tokens.GetTokenAdapterRegistry().RegisterTokenRefResolver(chain_selectors.FamilyMyChain, &MyTokenBase{})
+    // Family-keyed resolvers (token ref, TAR manager, fee resolver, address normalizer) are owned by
+    // the chain tooling repo and are no longer registered from this package's init(). Register yours
+    // explicitly here, and note that registering one alongside another implementation for the same
+// Duplicate fee resolvers, address normalizers, or token ref resolvers for one family now panic; TAR manager registration remains first-write-wins.
     tokens.GetTokenAdapterRegistry().RegisterTokenAdminRegistryManager(chain_selectors.FamilyMyChain, &MyTokenBase{})
     fees.GetRegistry().RegisterFeeResolver(chain_selectors.FamilyMyChain, &MyFeeResolver{})
     deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(chain_selectors.FamilyMyChain, &MyAddressNormalizer{})
@@ -215,7 +218,9 @@ func init() {
     deploy.GetTransferOwnershipRegistry().RegisterAdapter(chain_selectors.FamilySolana, v, &SolanaAdapter{})
     changesets.GetRegistry().RegisterMCMSReader(chain_selectors.FamilySolana, &SolanaAdapter{})
     tokens.GetTokenAdapterRegistry().RegisterTokenAdapter(chain_selectors.FamilySolana, v, &SolanaAdapter{})
-    tokens.GetTokenAdapterRegistry().RegisterTokenRefResolver(chain_selectors.FamilySolana, &SolanaAdapter{})
+    // The Solana family-keyed resolvers are not registered here: their canonical implementations live in
+    // chainlink-ccip-solana. Legacy consumers that need the v1.6 ones (token ref resolver, TAR manager,
+    // fee resolver, address normalizer) register them explicitly where they use this package.
 }
 ```
 

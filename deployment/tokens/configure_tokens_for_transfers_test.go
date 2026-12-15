@@ -62,6 +62,9 @@ type transfersTest_MockTokenAdapter struct {
 	deriveTokenErrorMsg  string
 	sequenceErrorMsg     string
 	deriveFailQualifiers map[string]struct{}
+	// gotTokenPoolVersion records the pool version the changeset passed to the adapter, so a test can
+	// assert the resolved version actually reaches it.
+	gotTokenPoolVersion *semver.Version
 }
 
 func (ma *transfersTest_MockTokenAdapter) AddressRefToBytes(ref datastore.AddressRef) ([]byte, error) {
@@ -74,6 +77,7 @@ func (ma *transfersTest_MockTokenAdapter) ConfigureTokenForTransfersSequence() *
 		semver.MustParse("1.0.0"),
 		"Mock sequence for testing token configuration",
 		func(bundle cldf_ops.Bundle, deps cldf_chain.BlockChains, input tokens.ConfigureTokenForTransfersInput) (sequences.OnChainOutput, error) {
+			ma.gotTokenPoolVersion = input.TokenPoolVersion
 			if ma.sequenceErrorMsg != "" {
 				return sequences.OnChainOutput{}, errors.New(ma.sequenceErrorMsg)
 			}
@@ -809,6 +813,7 @@ func TestConfigureTokensForTransfers_Apply(t *testing.T) {
 	tokenAdapterRegistry := tokens.GetTokenAdapterRegistry()
 	mockAdapter := &transfersTest_MockTokenAdapter{}
 	tokenAdapterRegistry.RegisterTokenAdapter("evm", semver.MustParse("1.0.0"), mockAdapter)
+	tokenAdapterRegistry.ResetTokenRefResolversForTest()
 	tokenAdapterRegistry.RegisterTokenRefResolver("evm", mockAdapter)
 
 	for _, tt := range tests {
@@ -847,6 +852,10 @@ func TestConfigureTokensForTransfers_Apply(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+			require.NotNil(t, mockAdapter.gotTokenPoolVersion,
+				"the changeset must pass the resolved pool version to the adapter")
+			require.Equal(t, tt.cfg.Tokens[0].TokenPoolRef.Version, mockAdapter.gotTokenPoolVersion,
+				"the adapter must receive the version of the pool ref the changeset resolved")
 
 			// Validate output
 			require.Len(t, out.MCMSTimelockProposals, 1)
@@ -1198,8 +1207,10 @@ func TestAutoMigrate_NonMigratableSourceSkips(t *testing.T) {
 	// error fields without clearing them, and RegisterTokenAdapter is a no-op once registered).
 	mockAdapter := &transfersTest_MockTokenAdapter{}
 	tokenRegistry.RegisterTokenAdapter("evm", semver.MustParse("1.5.0"), mockAdapter)
+	tokenRegistry.ResetTokenRefResolversForTest()
 	tokenRegistry.RegisterTokenRefResolver("evm", mockAdapter)
 	tokenRegistry.RegisterTokenAdminRegistryReader("evm", &transfersTest_MockTokenAdminRegistryReader{activePool: []byte(activePoolAddr)})
+	deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
 	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(chain_selectors.FamilyEVM, transfersTest_IdentityNormalizer{})
 	changesets.GetRegistry().RegisterMCMSReader("evm", &MockReader{})
 
@@ -1281,8 +1292,10 @@ func TestAutoMigrate_V2TargetRequired(t *testing.T) {
 	// self-contained (registers the resolver + evm identity normalizer + MCMS reader) so it passes standalone.
 	mockAdapter := &transfersTest_MigratingMockTokenAdapter{transfersTest_MockTokenAdapter: &transfersTest_MockTokenAdapter{}}
 	tokenRegistry.RegisterTokenAdapter("evm", semver.MustParse("1.5.1"), mockAdapter)
+	tokenRegistry.ResetTokenRefResolversForTest()
 	tokenRegistry.RegisterTokenRefResolver("evm", mockAdapter)
 	tokenRegistry.RegisterTokenAdminRegistryReader("evm", &transfersTest_MockTokenAdminRegistryReader{activePool: []byte(activePoolAddr)})
+	deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
 	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(chain_selectors.FamilyEVM, transfersTest_IdentityNormalizer{})
 	changesets.GetRegistry().RegisterMCMSReader("evm", &MockReader{})
 
@@ -1419,6 +1432,16 @@ func TestConfigureTokensForTransfers_DeriveTokenCounterpart(t *testing.T) {
 	deriverAdapter.deriverCalls = nil
 	deriverAdapter.decimalsTokens = nil
 	deriverAdapter.poolCounterpartTokens = nil
+	// The resolver registry is process-global and this test must be its only writer for "evm": an earlier
+	// test's resolver would otherwise be reused (previously silently, now a duplicate-registration panic).
+	// Both registries are process-global and duplicate registrations panic, so this test owns both slots
+	// while it runs and leaves them clean for whatever runs next.
+	tokenRegistry.ResetTokenRefResolversForTest()
+	deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
+	t.Cleanup(func() {
+		tokens.GetTokenAdapterRegistry().ResetTokenRefResolversForTest()
+		deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
+	})
 	tokenRegistry.RegisterTokenRefResolver("evm", deriverAdapter)
 	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(chain_selectors.FamilyEVM, transfersTest_IdentityNormalizer{})
 	changesets.GetRegistry().RegisterMCMSReader("evm", &MockReader{})

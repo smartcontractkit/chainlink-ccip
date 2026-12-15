@@ -6,6 +6,7 @@ import (
 	"github.com/Masterminds/semver/v3"
 	"github.com/gagliardetto/solana-go"
 	chain_selectors "github.com/smartcontractkit/chain-selectors"
+	"github.com/smartcontractkit/chainlink-ccip/deployment/utils"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/changesets"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/mcms"
 	"github.com/smartcontractkit/chainlink-deployments-framework/datastore"
@@ -15,6 +16,10 @@ import (
 )
 
 type ManualRegistrationInput struct {
+	// ChainAdapterVersion selects the token adapter. When unset, the adapter is selected by the
+	// deployed TokenAdminRegistry's version. When set it must be registered for the chain family,
+	// and it must be compatible with the deployed TokenAdminRegistry because this changeset writes
+	// to that contract.
 	ChainAdapterVersion *semver.Version       `yaml:"chainAdapterVersion" json:"chainAdapterVersion"`
 	Registrations       []RegisterTokenConfig `yaml:"registrations" json:"registrations"`
 	MCMS                mcms.Input            `yaml:"mcms,omitempty" json:"mcms"`
@@ -108,20 +113,23 @@ func manualRegistrationApply() func(cldf.Environment, ManualRegistrationInput) (
 				return cldf.ChangesetOutput{}, fmt.Errorf("chain selector mismatch in TokenRef for registration index %d: expected %d, got %d", i, registration.ChainSelector, registration.TokenRef.ChainSelector)
 			}
 
-			var adapterVersion *semver.Version
-			fullPool, findErr := ResolveTokenPoolRef(e, tokenPoolRegistry, registration.ChainSelector, registration.TokenPoolRef)
-			if findErr == nil {
-				adapterVersion = fullPool.Version
-			}
+			// An explicit chainAdapterVersion wins. Otherwise the adapter is selected by the
+			// TokenAdminRegistry version, since that is the contract this changeset writes to.
+			adapterVersion := cfg.ChainAdapterVersion
 			if adapterVersion == nil {
-				switch {
-				case registration.TokenPoolRef.Version != nil:
-					adapterVersion = registration.TokenPoolRef.Version
-				case cfg.ChainAdapterVersion != nil:
-					adapterVersion = cfg.ChainAdapterVersion
-				default:
-					return cldf.ChangesetOutput{}, fmt.Errorf("registration[%d]: cannot determine token pool adapter version: pool not found in datastore under tokenPoolRef and neither tokenPoolRef.version nor chainAdapterVersion is set", i)
+				e.Logger.Warnf("registration[%d]: no chainAdapterVersion provided, falling back to TokenAdminRegistry version for chain family '%s'", i, chainfam)
+				reader, readerOK := tokenPoolRegistry.GetTokenAdminRegistryReader(chainfam)
+				if !readerOK {
+					return cldf.ChangesetOutput{}, fmt.Errorf("registration[%d]: no TokenAdminRegistry reader registered for chain family '%s', and no chainAdapterVersion set", i, chainfam)
 				}
+				tarRef, err := reader.GetTokenAdminRegistryRef(e, registration.ChainSelector)
+				if err != nil {
+					return cldf.ChangesetOutput{}, fmt.Errorf("registration[%d]: failed to resolve the TokenAdminRegistry ref: %w", i, err)
+				}
+				if tarRef.Version == nil {
+					return cldf.ChangesetOutput{}, fmt.Errorf("registration[%d]: TokenAdminRegistry ref for chain %d has no version", i, registration.ChainSelector)
+				}
+				adapterVersion = utils.StripPatchVersion(tarRef.Version)
 			}
 
 			adapter, exists := tokenPoolRegistry.GetTokenAdapter(chainfam, adapterVersion)

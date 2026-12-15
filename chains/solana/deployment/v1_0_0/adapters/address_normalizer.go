@@ -13,6 +13,8 @@ import (
 var _ deployapi.AddressNormalizer = (*SolanaAddressNormalizer)(nil)
 
 // SolanaAddressNormalizer provides canonical base58 for datastore-aligned SVM lookups.
+// Consumers that need it must register it explicitly with RegisterAddressNormalizer.
+// Do not register it alongside the v2 Solana normalizer.
 type SolanaAddressNormalizer struct{}
 
 func (SolanaAddressNormalizer) NormalizeAddress(addr string) (string, error) {

@@ -13,6 +13,9 @@ import (
 
 var _ fees.FeeResolver = (*SolanaFeeResolver)(nil)
 
+// SolanaFeeResolver resolves the Solana fee Router for the legacy tooling.
+// Consumers that need it must register it explicitly with RegisterFeeResolver.
+// Do not register it alongside the v2 Solana fee resolver.
 type SolanaFeeResolver struct{}
 
 func (a *SolanaFeeResolver) GetOnRampRef(_ cldf_ops.Bundle, chains cldf_chain.BlockChains, ds datastore.DataStore, src uint64, dst uint64) (datastore.AddressRef, error) {
