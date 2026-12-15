@@ -192,24 +192,26 @@ func (c *SolanaCCTPChainAdapter) ConfigureCCTPChainForLanes() *operations.Sequen
 			// Apply token transfer fee configs on the Solana FeeQuoter for every lane, mirroring the
 			// EVM paths so the advertised per-lane fee behavior is symmetric across families.
 			feeTokenRef := datastore.AddressRef{ChainSelector: input.ChainSelector, Address: input.USDCToken}
-			feeBatchOps := make([]types.BatchOperation, 0)
+			feeCfgByDst := make(map[uint64]tokens_core.PartialTokenTransferFeeConfig, len(input.RemoteChains))
 			for remoteChainSelector, remoteChainCfg := range input.RemoteChains {
-				if remoteChainCfg.TokenTransferFeeConfig == nil {
-					continue
+				if remoteChainCfg.TokenTransferFeeConfig != nil {
+					feeCfgByDst[remoteChainSelector] = *remoteChainCfg.TokenTransferFeeConfig
 				}
+			}
+			var feeBatchOps []types.BatchOperation
+			if len(feeCfgByDst) > 0 {
 				ops, _, err := tokens_core.ApplyTokenTransferFeeConfigOnFeeQuoter(
 					b,
 					deps.BlockChains,
 					deps.DataStore,
 					input.ChainSelector,
-					remoteChainSelector,
 					feeTokenRef,
-					*remoteChainCfg.TokenTransferFeeConfig,
+					feeCfgByDst,
 				)
 				if err != nil {
-					return seq_core.OnChainOutput{}, fmt.Errorf("failed to apply token transfer fee config for remote chain %d: %w", remoteChainSelector, err)
+					return seq_core.OnChainOutput{}, fmt.Errorf("failed to apply token transfer fee configs for chain selector %d: %w", input.ChainSelector, err)
 				}
-				feeBatchOps = append(feeBatchOps, ops...)
+				feeBatchOps = ops
 			}
 
 			if len(instructions) == 0 {

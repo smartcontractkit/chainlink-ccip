@@ -2,6 +2,8 @@ package adapters
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
@@ -226,9 +228,11 @@ func (a *FeesAdapter) SetTokenTransferFee(_ datastore.DataStore, feeRef datastor
 			}
 
 			args := map[uint64]fqops.ApplyTokenTransferFeeConfigUpdatesArgs{}
-			for dst, dstCfg := range input.Settings {
+			for _, dst := range slices.Sorted(maps.Keys(input.Settings)) {
+				dstCfg := input.Settings[dst]
 				val := args[src]
-				for rawTokenAddress, feeCfg := range dstCfg {
+				for _, rawTokenAddress := range slices.Sorted(maps.Keys(dstCfg)) {
+					feeCfg := dstCfg[rawTokenAddress]
 					var token common.Address
 					if !common.IsHexAddress(rawTokenAddress) {
 						return sequences.OnChainOutput{}, fmt.Errorf("invalid token address for src %d and dst %d: %s", src, dst, rawTokenAddress)
@@ -342,7 +346,8 @@ func (a *FeesAdapter) ApplyDestChainConfigUpdates(_ datastore.DataStore, feeRef 
 			}
 
 			args := map[uint64][]fqops.DestChainConfigArgs{}
-			for dst, cfg := range input.Settings {
+			for _, dst := range slices.Sorted(maps.Keys(input.Settings)) {
+				cfg := input.Settings[dst]
 				args[src] = append(args[src], fqops.DestChainConfigArgs{
 					DestChainSelector: dst,
 					DestChainConfig:   evmseqV1_6_0.TranslateFQtoV2(cfg),
