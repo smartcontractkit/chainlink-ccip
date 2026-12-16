@@ -26,7 +26,7 @@ The corresponding git tag will be `contracts-ccip-v<version>` for chainlink-ccip
 and `contracts-v<version>` for chainlink-evm.
 
 ```sh
-forge install smartcontractkit/chainlink-evm@contracts-v1.5.0
+forge install smartcontractkit/chainlink-evm@contracts-v2.0.0
 forge install smartcontractkit/chainlink-ccip@contracts-ccip-v2.1.0
 forge install foundry-rs/forge-std@v1.16.1
 ```
@@ -35,8 +35,8 @@ CCIP contracts also depend on OpenZeppelin and Chainlink ACE packages that are d
 Install the versions listed in `package.json` for the CCIP release you are using:
 
 ```sh
-pnpm add @chainlink/ace@1.0.0
-pnpm add @openzeppelin/contracts-4.8.3@npm:@openzeppelin/contracts@4.8.3
+pnpm add @chainlink/ace@1.2.0
+pnpm add @openzeppelin/contracts-4.9.6@npm:@openzeppelin/contracts@4.9.6
 pnpm add @openzeppelin/contracts-5.3.0@npm:@openzeppelin/contracts@5.3.0
 ```
 
@@ -47,7 +47,7 @@ forge-std/=lib/forge-std/src/
 @chainlink/contracts/=lib/chainlink-evm/contracts/
 @chainlink/contracts-ccip/contracts/=lib/chainlink-ccip/chains/evm/contracts/
 @chainlink/policy-management/=node_modules/@chainlink/ace/packages/policy-management/src/
-@openzeppelin/contracts@4.8.3=node_modules/@openzeppelin/contracts-4.8.3
+@openzeppelin/contracts@4.9.6=node_modules/@openzeppelin/contracts-4.9.6
 @openzeppelin/contracts@5.3.0=node_modules/@openzeppelin/contracts-5.3.0
 ```
 
@@ -57,16 +57,16 @@ forge-std/=lib/forge-std/src/
 # pnpm
 pnpm add @chainlink/contracts@2.0.0
 pnpm add @chainlink/contracts-ccip@2.1.0
-pnpm add @chainlink/ace@1.0.0
-pnpm add @openzeppelin/contracts-4.8.3@npm:@openzeppelin/contracts@4.8.3
+pnpm add @chainlink/ace@1.2.0
+pnpm add @openzeppelin/contracts-4.9.6@npm:@openzeppelin/contracts@4.9.6
 pnpm add @openzeppelin/contracts-5.3.0@npm:@openzeppelin/contracts@5.3.0
 ```
 ```sh
 # npm
 npm install @chainlink/contracts@2.0.0 --save
 npm install @chainlink/contracts-ccip@2.1.0 --save
-npm install @chainlink/ace@1.0.0 --save
-npm install @openzeppelin/contracts-4.8.3@npm:@openzeppelin/contracts@4.8.3 --save
+npm install @chainlink/ace@1.2.0 --save
+npm install @openzeppelin/contracts-4.9.6@npm:@openzeppelin/contracts@4.9.6 --save
 npm install @openzeppelin/contracts-5.3.0@npm:@openzeppelin/contracts@5.3.0 --save
 ```
 
@@ -76,7 +76,7 @@ Add the following remappings to `remappings.txt`:
 @chainlink/contracts/=node_modules/@chainlink/contracts/
 @chainlink/contracts-ccip/contracts/=node_modules/@chainlink/contracts-ccip/contracts/
 @chainlink/policy-management/=node_modules/@chainlink/ace/packages/policy-management/src/
-@openzeppelin/contracts@4.8.3=node_modules/@openzeppelin/contracts-4.8.3
+@openzeppelin/contracts@4.9.6=node_modules/@openzeppelin/contracts-4.9.6
 @openzeppelin/contracts@5.3.0=node_modules/@openzeppelin/contracts-5.3.0
 ```
 
