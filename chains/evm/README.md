@@ -27,7 +27,7 @@ and `contracts-v<version>` for chainlink-evm.
 
 ```sh
 forge install smartcontractkit/chainlink-evm@contracts-v1.5.0
-forge install smartcontractkit/chainlink-ccip@contracts-ccip-v2.0.0
+forge install smartcontractkit/chainlink-ccip@contracts-ccip-v2.1.0
 forge install foundry-rs/forge-std@v1.16.1
 ```
 
@@ -55,16 +55,16 @@ forge-std/=lib/forge-std/src/
 
 ```sh
 # pnpm
-pnpm add @chainlink/contracts@1.5.0
-pnpm add @chainlink/contracts-ccip@2.0.0
+pnpm add @chainlink/contracts@2.0.0
+pnpm add @chainlink/contracts-ccip@2.1.0
 pnpm add @chainlink/ace@1.0.0
 pnpm add @openzeppelin/contracts-4.8.3@npm:@openzeppelin/contracts@4.8.3
 pnpm add @openzeppelin/contracts-5.3.0@npm:@openzeppelin/contracts@5.3.0
 ```
 ```sh
 # npm
-npm install @chainlink/contracts@1.5.0 --save
-npm install @chainlink/contracts-ccip@2.0.0 --save
+npm install @chainlink/contracts@2.0.0 --save
+npm install @chainlink/contracts-ccip@2.1.0 --save
 npm install @chainlink/ace@1.0.0 --save
 npm install @openzeppelin/contracts-4.8.3@npm:@openzeppelin/contracts@4.8.3 --save
 npm install @openzeppelin/contracts-5.3.0@npm:@openzeppelin/contracts@5.3.0 --save

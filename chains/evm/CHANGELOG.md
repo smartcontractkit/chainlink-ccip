@@ -1,3 +1,22 @@
+## 2.1.0
+
+CCIP 2.1.0 adds the multi-token pool (MTTP) policy stores and hooks and extends the token admin registry modules.
+
+### Minor Changes
+
+- [#2370](https://github.com/smartcontractkit/chainlink-ccip/pull/2370) [`afda173`](https://github.com/smartcontractkit/chainlink-ccip/commit/afda173ac521b53398c6430067b06cbb7402725f) - Add RegistryModuleExternalAccessControl to register token admins in batches using getCCIPAdmin, owner, or the DEFAULT_ADMIN_ROLE on the token or an external AccessControl contract.
+
+- [#2383](https://github.com/smartcontractkit/chainlink-ccip/pull/2383) [`57cd7ea`](https://github.com/smartcontractkit/chainlink-ccip/commit/57cd7eaa3b6924969b1664999a507358ee33c073) - Add CCIP_TOKEN_REGISTRY_ADMIN_ROLE registration to RegistryModuleExternalAccessControl using roles on the token or an external AccessControl contract. Require the role's admin to match DEFAULT_ADMIN_ROLE as defined by that AccessControl contract.
+
+- [#2392](https://github.com/smartcontractkit/chainlink-ccip/pull/2392) [`369621b`](https://github.com/smartcontractkit/chainlink-ccip/commit/369621b25526c323d2c82cf7dad38560d41302e5) - Add ConnectionPolicyStore to manage token profiles, connections, trusted remote pools, and pauses for multi-token pools. Add SameAddressRemoteTokenAddressProvider for tokens with the same address across EVM chains. In IPoolConfigManager, rename omitSourceTokenAddressOnSend to useLegacyPoolDataOnSend. Replace the lane-wide allowSourceTokenAddressMissingOnReceive flag with allowLegacyPoolDataOnReceive for each remote pool.
+  Require fee configuration instead of falling back to FeeQuoter's token transfer fees. Check outbound pool data against the configured byte overhead on both the V1 and V2 paths.
+
+- [#2391](https://github.com/smartcontractkit/chainlink-ccip/pull/2391) [`66f6018`](https://github.com/smartcontractkit/chainlink-ccip/commit/66f601896a6df4866da40b3d66d0af203b7e763f) - Add FeePolicyStore, which holds the fee type and the destination overhead type of multi-token pools. Update IPoolConfigManager for this split. LaneConnection no longer carries the destination overheads. TokenConfig renames chainPolicyName to remotePoolPolicyName and adds destOverheadPolicyName.
+
+- [#2384](https://github.com/smartcontractkit/chainlink-ccip/pull/2384) [`ede0ec8`](https://github.com/smartcontractkit/chainlink-ccip/commit/ede0ec8b73e6e0dc32e317068c0a246d7aafc564) - Add MultiTokenPoolHooks, the hooks contract that multi-token pools call on each transfer. It checks a sender allowlist and can run a policy engine. Add MultiTokenPoolHooksExternalBlocklist, which also checks the sender and the receiver of each transfer against an external IAddressBlocklist.
+
+- [#2388](https://github.com/smartcontractkit/chainlink-ccip/pull/2388) [`4bb378c`](https://github.com/smartcontractkit/chainlink-ccip/commit/4bb378c5207ef9b35eb673e40a8c47e6c9eb954c) - Add the PolicyConfig library. It holds the types and the record helpers that the policy stores of multi-token pools share.
+
 ## 2.0.0
 
 CCIP 2.0.0 is a major release that introduces various new concepts and improvements to the CCIP ecosystem.
