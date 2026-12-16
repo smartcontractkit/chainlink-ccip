@@ -1,7 +1,6 @@
 forge-std/=node_modules/forge-std/src/
 @chainlink/policy-management/=node_modules/@chainlink/ace/packages/policy-management/src/
 @chainlink/contracts/=node_modules/@chainlink/contracts/
-@eth-optimism/contracts-bedrock/=node_modules/@eth-optimism/contracts-bedrock/
 
 @openzeppelin/contracts@4.9.6=node_modules/@openzeppelin/contracts-4.9.6
 @openzeppelin/contracts@5.3.0=node_modules/@openzeppelin/contracts-5.3.0

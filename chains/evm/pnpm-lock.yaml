@@ -23,9 +23,6 @@ importers:
       '@chainlink/contracts':
         specifier: 2.0.0
         version: 2.0.0
-      '@eth-optimism/contracts-bedrock':
-        specifier: 0.17.2
-        version: 0.17.2
       '@openzeppelin/contracts-4.9.6':
         specifier: npm:@openzeppelin/contracts@4.9.6
         version: '@openzeppelin/contracts@4.9.6'
@@ -145,9 +142,6 @@ packages:
   '@clack/prompts@1.9.0':
     resolution: {integrity: sha512-tEj8X2No2A1c9NDnZECxiiJ8TP3vmFlN9tLlLeSaMqVW4tUmVG2R4qpv/eP4zymWxnymYLkLcIYVV0VcWj3RCQ==, tarball: https://registry.npmjs.org/@clack/prompts/-/prompts-1.9.0.tgz}
     engines: {node: '>= 20.12.0'}
-
-  '@eth-optimism/contracts-bedrock@0.17.2':
-    resolution: {integrity: sha512-YVwPHpBZgFwFX9qY8+iToVAAH7mSnVIVmih+YfHhqjAhlLvLZfYjvj+hRNgcB9eRyl1SOOB0jevp4JOOV1v2BA==, tarball: https://registry.npmjs.org/@eth-optimism/contracts-bedrock/-/contracts-bedrock-0.17.2.tgz}
 
   '@humanwhocodes/momoa@2.0.4':
     resolution: {integrity: sha512-RE815I4arJFtt+FVeU1Tgp9/Xvecacji8w/V6XtXsWWH/wz/eNkNbhb+ny/+PlVZjV0rxQpRSQKNKE3lcktHEA==, tarball: https://registry.npmjs.org/@humanwhocodes/momoa/-/momoa-2.0.4.tgz}
@@ -740,8 +734,6 @@ snapshots:
       fast-string-width: 3.0.2
       fast-wrap-ansi: 0.2.2
       sisteransi: 2.0.0
-
-  '@eth-optimism/contracts-bedrock@0.17.2': {}
 
   '@humanwhocodes/momoa@2.0.4': {}
 
