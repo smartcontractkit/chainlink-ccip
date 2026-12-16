@@ -17,6 +17,8 @@ CCIP 2.1.0 adds the multi-token pool (MTTP) policy stores and hooks and extends 
 
 - [#2388](https://github.com/smartcontractkit/chainlink-ccip/pull/2388) [`4bb378c`](https://github.com/smartcontractkit/chainlink-ccip/commit/4bb378c5207ef9b35eb673e40a8c47e6c9eb954c) - Add the PolicyConfig library. It holds the types and the record helpers that the policy stores of multi-token pools share.
 
+- [#2199](https://github.com/smartcontractkit/chainlink-ccip/pull/2199) [`4ccbc8d`](https://github.com/smartcontractkit/chainlink-ccip/commit/4ccbc8dbd16e2032fa4b459decdf1b727d0f49dd) - CCTPVerifier and LombardVerifier validate messaging-layer routing: CCTPVerifier checks the recipient, burn message body version, and burned token resolution, and now allows a fastFinalityBps of 0; LombardVerifier adds a `remoteBridgeSender` path field and validates the GMP envelope sender and recipient plus the bridge message length and version.
+
 ## 2.0.0
 
 CCIP 2.0.0 is a major release that introduces various new concepts and improvements to the CCIP ecosystem.
