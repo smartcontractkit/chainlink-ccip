@@ -32,10 +32,20 @@ type CapabilitySet struct {
 	// beginDefaultAdminTransfer + acceptDefaultAdminTransfer, the latter requiring the
 	// *new* admin's own signature). Callers that otherwise assume grant-then-revoke
 	// completes synchronously (e.g. EVMPoolAdapter.TidyTokenRoles) must consult this
-	// flag and use AcceptAdminRole instead of RevokeAdminRole; RevokeAdminRole has no
-	// faithful equivalent for these tokens and should not be called at all. Only
+	// flag and use AcceptAdminRole instead of RevokeAdminRole. RevokeAdminRole has no
+	// faithful equivalent unless the token also sets SupportsRevokeAdminRole. Only
 	// meaningful when SupportsAdminRole is true.
 	UsesAsyncRoleManagement bool
+
+	// SupportsRevokeAdminRole is true when RevokeAdminRole revokes a role that is
+	// separate from the async default-admin role. Only meaningful when
+	// UsesAsyncRoleManagement is true: for those tokens RevokeAdminRole targets a
+	// distinct, synchronously revocable role (e.g. BURN_MINT_ADMIN_ROLE) rather than
+	// DEFAULT_ADMIN_ROLE, which cannot be revoked. Callers that reject async tokens
+	// outright (e.g. the EVM revoke-token-admin-role sequence) consult this flag to
+	// allow the revocation. False for tokens whose only admin role is the async
+	// default admin (e.g. BurnMintERC20Transparent).
+	SupportsRevokeAdminRole bool
 
 	// SupportsCCIPAdmin is true when the token has a token-level CCIP admin;
 	// SetCCIPAdmin must emit the write that updates it.

@@ -33,11 +33,11 @@ type RevokeTokenAdminRoleConfig struct {
 
 	// AdminAddress is the address that currently has the admin role
 	// on the token and from which the role will be revoked. If this
-	// is empty, then the changeset will fallback to revoking access
-	// from timelock. If timelock is not deployed on the chain, then
-	// the changeset will fallback to the deployer key. If the final
-	// account does not have admin role, then this changeset becomes
-	// a no-op, though other configured actions (such as granting an
+	// is empty, the chain adapter implementation should resolve the
+	// target by checking which of the timelock / deployer currently
+	// holds the admin role (*timelock preferred*). If this resolved
+	// account does not have the admin role then this changeset will
+	// become a no-op but other configured actions (like granting an
 	// admin role to FallbackAddress) may still be performed.
 	AdminAddress string `yaml:"adminAddress,omitempty" json:"adminAddress,omitempty"`
 
@@ -158,19 +158,14 @@ func revokeTokenAdminRoleApply(tokenRegistry *TokenAdapterRegistry, mcmsRegistry
 				}
 			}
 
-			adminAddress := revocation.AdminAddress
-			if adminAddress == "" {
-				adminAddress = timelockAddress
-			}
-			if adminAddress == "" {
-				e.Logger.Warnf("admin address not provided for revocation[%d] on chain selector %d, and timelock address could not be resolved. This changeset will attempt to fall back to the deployer key.", i, selector)
-			}
-
+			// AdminAddress is left as provided. When empty, the chain adapter resolves the target
+			// by checking which of the timelock / deployer holds the admin role — for some token
+			// types the revocable role is held by the deployer while the timelock holds nothing.
 			report, err := cldf_ops.ExecuteSequence(e.OperationsBundle, roleAdapter.RevokeTokenAdminRole(), e.BlockChains, RevokeTokenAdminRoleSequenceInput{
 				ChainSelector:   revocation.ChainSelector,
 				FallbackAddress: revocation.FallbackAddress,
 				TimelockAddress: timelockAddress,
-				AdminAddress:    adminAddress,
+				AdminAddress:    revocation.AdminAddress,
 				TokenRef:        tokenRef,
 			})
 			if err != nil {

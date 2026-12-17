@@ -66,16 +66,21 @@ var RevokeTokenAdminRole = cldf_ops.NewSequence(
 		if !ok {
 			return sequences.OnChainOutput{}, fmt.Errorf("unsupported token type %q for token address %q on chain %d", input.TokenRef.Type, input.TokenRef.Address, input.TokenRef.ChainSelector)
 		}
-		if !tokenImpl.Capabilities().SupportsAdminRole {
+		caps := tokenImpl.Capabilities()
+		if !caps.SupportsAdminRole {
 			return sequences.OnChainOutput{}, fmt.Errorf("token %s on chain %d with type %s does not support admin role management", tokenAddress.Hex(), input.ChainSelector, input.TokenRef.Type)
 		}
+
 		// UsesAsyncRoleManagement tokens (e.g. BurnMintERC20Transparent) have no equivalent for an
 		// independent "revoke admin from address X" operation: grantRole/revokeRole revert
 		// unconditionally for their admin role, and completing a transfer via
 		// acceptDefaultAdminTransfer requires the *target* admin's own signature, which this
 		// sequence has no way to guarantee for an arbitrary AdminAddress/FallbackAddress. Fail
 		// clearly rather than attempting a synchronous revoke that would revert on-chain.
-		if tokenImpl.Capabilities().UsesAsyncRoleManagement {
+		//
+		// Tokens that additionally set SupportsRevokeAdminRole expose a separate, synchronously
+		// revocable role, so RevokeAdminRole can target that and the revocation is allowed.
+		if caps.UsesAsyncRoleManagement && !caps.SupportsRevokeAdminRole {
 			return sequences.OnChainOutput{}, fmt.Errorf("token %s on chain %d with type %s uses async role management and does not support revoking an admin role via this changeset", tokenAddress.Hex(), input.ChainSelector, input.TokenRef.Type)
 		}
 
@@ -103,19 +108,24 @@ var RevokeTokenAdminRole = cldf_ops.NewSequence(
 			return sequences.OnChainOutput{}, nil
 		}
 
-		// If the user does not provide an AdminAddress, then the top-level changeset will attempt
-		// to set it to timelock. If timelock isn't found in the datastore then we'll fall back to
-		// the deployer key in this sequence.
-		revokeAddress := chain.DeployerKey.From
-		if input.AdminAddress != "" {
+		// Resolve the account to revoke the admin role from. An explicit AdminAddress wins.
+		// Otherwise target whichever of the timelock / deployer currently holds the admin role.
+		// The timelock is the common holder after a handover, but for token types with a distinct
+		// revocable admin role the holder can be the deployer while the timelock holds nothing.
+		var revokeAddress common.Address
+		switch {
+		case input.AdminAddress != "":
 			if !common.IsHexAddress(input.AdminAddress) {
 				return sequences.OnChainOutput{}, fmt.Errorf("admin address %q is not a valid hex address", input.AdminAddress)
-			} else {
-				revokeAddress = common.HexToAddress(input.AdminAddress)
 			}
+			revokeAddress = common.HexToAddress(input.AdminAddress)
+		case timelockHasAdminRole:
+			revokeAddress = timelockAddress
+		case deployerHasAdminRole:
+			revokeAddress = chain.DeployerKey.From
 		}
 		if revokeAddress == (common.Address{}) {
-			return sequences.OnChainOutput{}, errors.New("admin address cannot be the zero address")
+			return sequences.OnChainOutput{}, errors.New("no admin address provided and neither the timelock nor the deployer holds an admin role")
 		}
 
 		// If the fallback address is unspecified OR the fallback and revoke addresses are the
@@ -123,9 +133,19 @@ var RevokeTokenAdminRole = cldf_ops.NewSequence(
 		// protections. If the fallback and revoke addresses differ, then the token admin role
 		// is granted to the fallback address (if applicable) and we proceed with revoking the
 		// admin role from the revoke address. The fallback address is an extra safety measure
-		// that ensures there's at least one account with the admin role on the token contract
+		// that ensures there's at least one account with the admin role on the token contract.
+		//
+		// It does not apply to async-revocable tokens: RevokeAdminRole targets a role that is
+		// distinct from the single DEFAULT_ADMIN_ROLE (which cannot be revoked), so an admin is
+		// always retained, and GrantAdminRole would begin a DEFAULT_ADMIN transfer rather than
+		// grant the revoked role.
 		var writes []evm_contract.WriteOutput
-		if fallbackAddress != (common.Address{}) && fallbackAddress != revokeAddress {
+		switch {
+		case caps.UsesAsyncRoleManagement && caps.SupportsRevokeAdminRole:
+			if fallbackAddress != (common.Address{}) {
+				b.Logger.Infof("fallback address %s is not applicable for token %s on chain %d: its revocable role is separate from DEFAULT_ADMIN_ROLE; skipping fallback grant", fallbackAddress.Hex(), tokenAddress.Hex(), input.ChainSelector)
+			}
+		case fallbackAddress != (common.Address{}) && fallbackAddress != revokeAddress:
 			fallbackAccountHasAdminRole, err := tokenImpl.HasAdminRole(b, chain, tokenAddress, fallbackAddress)
 			if err != nil {
 				return sequences.OnChainOutput{}, fmt.Errorf("failed to check admin role for fallback address %s on token %s: %w", fallbackAddress.Hex(), tokenAddress.Hex(), err)
@@ -139,7 +159,7 @@ var RevokeTokenAdminRole = cldf_ops.NewSequence(
 			} else {
 				b.Logger.Infof("fallback address %s already has an admin role on token %s on chain %d; skipping grant", fallbackAddress.Hex(), tokenAddress.Hex(), input.ChainSelector)
 			}
-		} else {
+		default:
 			b.Logger.Warnf("no fallback address provided or fallback address is the same as revoke address for token %s on chain %d; skipping grant operation and proceeding directly to revoke (this can be dangerous if the revoke address is the only account with admin role on the token)", tokenAddress.Hex(), input.ChainSelector)
 		}
 
