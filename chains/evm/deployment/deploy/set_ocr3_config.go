@@ -50,7 +50,7 @@ func selectedPluginTypes(pluginTypes []ccipocr3.PluginType) (map[ccipocr3.Plugin
 	return selected, nil
 }
 
-func ocr3ConfigArgs(e cldf.Environment, homeChainSelector uint64, chainSelector uint64, configType utils.ConfigType) ([]deploycore.OCR3ConfigArgs, error) {
+func ocr3ConfigArgs(e cldf.Environment, homeChainSelector uint64, chainSelector uint64, configType utils.ConfigType, pluginTypes []ccipocr3.PluginType) ([]deploycore.OCR3ConfigArgs, error) {
 	ccipHomeAddr, err := datastore_utils.FindAndFormatRef(e.DataStore, datastore.AddressRef{
 		ChainSelector: homeChainSelector,
 		Type:          datastore.ContractType(utils.CCIPHome),
@@ -96,6 +96,7 @@ func ocr3ConfigArgs(e cldf.Environment, homeChainSelector uint64, chainSelector 
 		ccipHome,
 		chainSelector,
 		configType,
+		pluginTypes,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build OCR3 config args: %w", err)
@@ -132,7 +133,7 @@ func setOCR3ConfigApply(d *deploycore.DeployerRegistry, mcmsRegistry *changesets
 			if !exists {
 				return cldf.ChangesetOutput{}, fmt.Errorf("no deployer registered for chain family %s and version %s", family, deploycore.OCR3Version.String())
 			}
-			args, err := ocr3ConfigArgs(e, cfg.HomeChainSel, selector, cfg.ConfigType)
+			args, err := ocr3ConfigArgs(e, cfg.HomeChainSel, selector, cfg.ConfigType, cfg.PluginTypes)
 			if err != nil {
 				return cldf.ChangesetOutput{}, err
 			}
