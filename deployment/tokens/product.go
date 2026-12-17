@@ -250,6 +250,19 @@ type TokenPoolMigrator interface {
 	GetRemotePools(e deployment.Environment, chainSelector uint64, poolAddr, tokenAddr []byte, remoteSelector uint64) ([][]byte, error)
 }
 
+// TokenCounterpartDeriver is an OPTIONAL TokenAdapter extension, symmetric with
+// DeriveTokenPoolCounterpart, for families whose remote-token encoding differs
+// from AddressRefToBytes: the remote POOL slot stores DeriveTokenPoolCounterpart's
+// output, while the remote TOKEN slot stores DeriveTokenCounterpart's output
+// (shared code left-pads values shorter than 32 bytes). Adapters that don't
+// implement this interface store the native token bytes.
+type TokenCounterpartDeriver interface {
+	// DeriveTokenCounterpart returns the destination-form remote-token bytes for
+	// sends to this family. pool and token are the remote family's native pool and
+	// token bytes, in the same order as DeriveTokenPoolCounterpart.
+	DeriveTokenCounterpart(e deployment.Environment, chainSelector uint64, pool, token []byte) ([]byte, error)
+}
+
 // TokenAdapter defines the interface that each chain family + token pool version combo must implement to support cross-chain token configuration.
 type TokenAdapter interface {
 	// ConfigureTokenForTransfersSequence returns a sequence that configures a token pool for cross-chain transfers.
@@ -715,6 +728,17 @@ type ConfigureTokenForTransfersInput struct {
 	TokenAddress string
 	// TokenPoolAddress is the address of the token pool to be configured.
 	TokenPoolAddress string
+	// TokenPoolVersion is the version of the token pool ref this call resolved, i.e. the version the
+	// adapter was selected with. Families whose pools share one program address across versions
+	// (Solana) use it to tell a 1.x pool instance from a 2.x one; on other families it is advisory only.
+	//
+	// It describes an instance only when the resolved ref does: a ref given by address alone resolves
+	// to the newest ref at a shared program, which says nothing about the instance. A caller that must
+	// distinguish instances under a shared program should resolve a ref carrying the instance's version
+	// or qualifier first. Callers that only extend a pool's connectivity (reverse propagation) set
+	// SkipTokenAdminRegistrySetup instead and pass no version, which is what keeps the registry
+	// untouched for that mint.
+	TokenPoolVersion *semver.Version
 	// RegistryTokenPoolAddress overrides the pool address to register in the token admin registry.
 	// If empty, TokenPoolAddress is used.
 	RegistryTokenPoolAddress string
@@ -782,12 +806,22 @@ func newTokenAdapterRegistry() *TokenAdapterRegistry {
 }
 
 // Given a chain family, RegisterTokenRefResolver registers a TokenRefResolver that can resolve token and pool references for that chain family.
+// It panics if the chain family already has one, so two adapters cannot silently fight over a family.
 func (r *TokenAdapterRegistry) RegisterTokenRefResolver(chainFamily string, resolver TokenRefResolver) {
 	r.tokenRefResolverMu.Lock()
 	defer r.tokenRefResolverMu.Unlock()
-	if _, exists := r.tokenRefResolverReg[chainFamily]; !exists {
-		r.tokenRefResolverReg[chainFamily] = resolver
+	if existing, exists := r.tokenRefResolverReg[chainFamily]; exists {
+		panic(fmt.Errorf("token ref resolver for chain family %q already registered: existing %T, attempted %T", chainFamily, existing, resolver))
 	}
+	r.tokenRefResolverReg[chainFamily] = resolver
+}
+
+// ResetTokenRefResolversForTest clears the registered token ref resolvers. It is meant for tests
+// that must inject a mock for a family a production adapter (or another test) already registered.
+func (r *TokenAdapterRegistry) ResetTokenRefResolversForTest() {
+	r.tokenRefResolverMu.Lock()
+	defer r.tokenRefResolverMu.Unlock()
+	r.tokenRefResolverReg = make(map[string]TokenRefResolver)
 }
 
 // GetTokenRefResolver retrieves a registered TokenRefResolver for the given chain family.
@@ -851,6 +885,25 @@ func (r *TokenAdapterRegistry) RegisterTokenAdapter(chainFamily string, version 
 		r.tokenAdapterReg[id] = adapter
 		r.tokenAdapterVersions[chainFamily] = append(r.tokenAdapterVersions[chainFamily], version)
 	}
+}
+
+// ResetTokenAdaptersForTest clears the registered token adapters and their version lists. It is meant
+// for tests that must inject mocks without leaking them into the rest of the test binary.
+func (r *TokenAdapterRegistry) ResetTokenAdaptersForTest() {
+	r.tokenAdapterMu.Lock()
+	defer r.tokenAdapterMu.Unlock()
+	r.tokenAdapterReg = make(map[tokenAdapterID]TokenAdapter)
+	r.tokenAdapterVersions = make(map[string][]*semver.Version)
+}
+
+// ResetTokenAdminRegistryRegistriesForTest clears the registered TokenAdminRegistry readers and
+// managers. It is meant for tests that must inject mocks without leaking them into the rest of the
+// test binary.
+func (r *TokenAdapterRegistry) ResetTokenAdminRegistryRegistriesForTest() {
+	r.tokenAdminRegistryMu.Lock()
+	defer r.tokenAdminRegistryMu.Unlock()
+	r.tokenAdminRegistryReaderReg = make(map[string]TokenAdminRegistryReader)
+	r.tokenAdminRegistryManagerReg = make(map[string]TokenAdminRegistryManager)
 }
 
 // GetTokenAdapter retrieves a registered TokenAdapter for the given chain family and version.

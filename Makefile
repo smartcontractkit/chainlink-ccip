@@ -26,7 +26,7 @@ build: ensure_go_version
 generate: ensure_go_version clean-generate proto-generate generate-mocks modgraph
 
 generate-mocks: ensure_go_version
-	go install github.com/vektra/mockery/v2@v2.52.3
+	go install github.com/vektra/mockery/v2@v2.53.8
 	mockery
 
 # If you have a different version of protoc installed, you can use the following command to generate the protobuf files
@@ -53,21 +53,7 @@ lint: ensure_go_version ensure_golangcilint
 lint-fix: ensure_go_version ensure_golangcilint
 	golangci-lint run -c .golangci.yml --fix
 
-lint-safebigint: ensure_go_version
-	@echo "Running safebigint linter..."
-	@if command -v safebigint >/dev/null 2>&1; then \
-		safebigint ./... || echo "safebigint found issues. Review the output above."; \
-	else \
-		echo "safebigint not found. Run 'make install-safebigint' to install it."; \
-		exit 1; \
-	fi
-
-lint-custom: ensure_go_version
-	@echo "Running custom linters in strict mode..."
-	@if command -v safebigint >/dev/null 2>&1; then safebigint ./...; fi
-
-
-checks: test lint lint-custom
+checks: test lint
 
 install-protoc:
 	@echo "Downloading and installing protoc for $(ARCH)..."
@@ -81,20 +67,15 @@ install-protoc:
 	go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.31
 
 install-golangcilint:
-	go install github.com/golangci/golangci-lint/cmd/golangci-lint@v1.64.5
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 
-install-safebigint:
-	go install github.com/winder/safebigint/cmd/safebigint@latest
-
-install-custom-linters: install-safebigint
-
-install-linters: install-golangcilint install-custom-linters
+install-linters: install-golangcilint
 
 ensure_go_version:
-	@go version | grep -q 'go1.26' || (echo "Please use go1.26" && exit 1)
+	@go version | grep -q 'go1.27' || (echo "Please use go1.27" && exit 1)
 
 ensure_golangcilint:
-	@golangci-lint --version | grep -q '1.64.5' || (echo "Please use golangci-lint 1.64.5, make install-golangcilint" && exit 1)
+	@golangci-lint --version | grep -q '2.15.0' || (echo "Please use golangci-lint 2.15.0, make install-golangcilint" && exit 1)
 
 ensure_protoc_28_0:
 	@$(PROTOC_BIN) --version | grep -q 'libprotoc 28.0' || (echo "Please use protoc 28.0, (make install-protoc)" && exit 1)

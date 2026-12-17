@@ -151,6 +151,7 @@ func (p PluginFactory) NewReportingPlugin(
 		readerFacades[chain] = cr
 	}
 
+	//nolint:staticcheck // TODO: migrate off the deprecated global and pass a *beholder.Client from the caller.
 	bhClient := beholder.GetClient().ForPackage("ocr3-ccip-execute")
 
 	ccipReader, err := readerpkg.NewCCIPChainReader(
@@ -193,31 +194,31 @@ func (p PluginFactory) NewReportingPlugin(
 	metricsReporter.TrackLooppProviderSupported(p.looppCCIPProviderSupported)
 
 	return NewPlugin(
-			p.donID,
-			config,
-			offchainConfig,
-			p.ocrConfig.Config.ChainSelector,
-			oracleIDToP2PID,
-			ccipReader,
-			p.execCodec,
-			p.msgHasher,
-			p.homeChainReader,
-			tokenDataObserver,
-			p.estimateProvider,
-			lggr,
-			metricsReporter,
-			p.addrCodec,
-		), ocr3types.ReportingPluginInfo{
-			Name: "CCIPRoleExecute",
-			Limits: ocr3types.ReportingPluginLimits{
-				// No query for this execute implementation.
-				MaxQueryLength:       maxQueryLength,
-				MaxObservationLength: maxObservationLength,
-				MaxOutcomeLength:     maxOutcomeLength,
-				MaxReportLength:      maxReportLength,
-				MaxReportCount:       maxReportCount,
-			},
-		}, nil
+		p.donID,
+		config,
+		offchainConfig,
+		p.ocrConfig.Config.ChainSelector,
+		oracleIDToP2PID,
+		ccipReader,
+		p.execCodec,
+		p.msgHasher,
+		p.homeChainReader,
+		tokenDataObserver,
+		p.estimateProvider,
+		lggr,
+		metricsReporter,
+		p.addrCodec,
+	), ocr3types.ReportingPluginInfo{
+		Name: "CCIPRoleExecute",
+		Limits: ocr3types.ReportingPluginLimits{
+			// No query for this execute implementation.
+			MaxQueryLength:       maxQueryLength,
+			MaxObservationLength: maxObservationLength,
+			MaxOutcomeLength:     maxOutcomeLength,
+			MaxReportLength:      maxReportLength,
+			MaxReportCount:       maxReportCount,
+		},
+	}, nil
 }
 
 func (p PluginFactory) Name() string {

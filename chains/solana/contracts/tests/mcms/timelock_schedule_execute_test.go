@@ -340,9 +340,12 @@ func TestTimelockScheduleAndExecute(t *testing.T) {
 						err = common.GetAccountDataBorshInto(ctx, solanaGoClient, op.OperationPDA(), config.DefaultCommitment, &opAccount)
 						require.NoError(t, err, "failed to get account info")
 
-						require.Equal(t,
+						// The on-chain clock and the block time the RPC reports can differ by a second
+						// (seen on Alpenglow), so allow that much.
+						require.InDelta(t,
 							result.BlockTime.Time().Add(time.Duration(op.Delay)*time.Second).Unix(),
 							int64(opAccount.Timestamp),
+							1,
 							"Scheduled Times don't match",
 						)
 
@@ -654,9 +657,12 @@ func TestTimelockScheduleAndExecute(t *testing.T) {
 			require.NoError(t, err, "failed to get account info")
 
 			require.Equal(t, op.OperationID(), opAccount.Id, "Ids don't match")
-			require.Equal(t,
+			// The on-chain clock and the block time the RPC reports can differ by a second
+			// (seen on Alpenglow), so allow that much.
+			require.InDelta(t,
 				result.BlockTime.Time().Add(time.Duration(op.Delay)*time.Second).Unix(),
 				int64(opAccount.Timestamp),
+				1,
 				"Scheduled Times don't match",
 			)
 		})

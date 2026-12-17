@@ -153,6 +153,12 @@ contract MockPolicyEngine is IPolicyEngine {
     return 0;
   }
 
+  function upgradePolicy(
+    address,
+    address,
+    bytes calldata
+  ) external override {}
+
   function setDefaultPolicyAllow(
     bool
   ) external override {}

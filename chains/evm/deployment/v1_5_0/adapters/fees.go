@@ -2,6 +2,8 @@ package adapters
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/ethereum/go-ethereum/accounts/abi/bind"
 	"github.com/ethereum/go-ethereum/common"
@@ -111,10 +113,12 @@ func (a *FeesAdapter) SetTokenTransferFee(_ datastore.DataStore, feeRef datastor
 			}
 
 			args := map[uint64]onramp.SetTokenTransferFeeConfigInput{}
-			for dst, dstCfg := range input.Settings {
+			for _, dst := range slices.Sorted(maps.Keys(input.Settings)) {
+				dstCfg := input.Settings[dst]
 				src := input.Selector
 				val := args[src]
-				for rawTokenAddress, feeCfg := range dstCfg {
+				for _, rawTokenAddress := range slices.Sorted(maps.Keys(dstCfg)) {
+					feeCfg := dstCfg[rawTokenAddress]
 					var token common.Address
 					if !common.IsHexAddress(rawTokenAddress) {
 						return sequences.OnChainOutput{}, fmt.Errorf("invalid token address for src %d and dst %d: %s", src, dst, rawTokenAddress)

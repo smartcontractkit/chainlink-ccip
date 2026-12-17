@@ -225,7 +225,7 @@ var WithdrawFeeTokens = contract.NewWrite(contract.WriteParams[[]common.Address,
 	ContractType:    ContractType,
 	ContractABI:     OnRampABI,
 	NewContract:     NewOnRampContract,
-	IsAllowedCaller: contract.OnlyOwner[*OnRampContract, []common.Address],
+	IsAllowedCaller: contract.AllCallersAllowed[*OnRampContract, []common.Address],
 	Validate:        func([]common.Address) error { return nil },
 	CallContract: func(
 		c *OnRampContract,

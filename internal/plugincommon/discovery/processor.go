@@ -410,7 +410,7 @@ func (cdp *ContractDiscoveryProcessor) Outcome(
 	// fail the entire outcome because of that. The reason being is that if this node is a leader
 	// of an OCR round, it will NOT be able to complete the round due to failing to compute the Outcome.
 	// TODO: we should move Sync calls to observation but that requires updates to the Outcome struct for discovery.
-	go cdp.syncContracts(lggr, contracts)
+	go cdp.syncContracts(lggr, contracts) //nolint:gosec // intentionally fire-and-forget
 
 	return dt.Outcome{}, nil
 }

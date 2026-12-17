@@ -23,6 +23,7 @@ func (a *counterpartTestAdapter) DeriveTokenPoolCounterpart(_ cldf.Environment, 
 func TestTokenPoolCounterpartAddress(t *testing.T) {
 	family, err := chainsel.GetSelectorFamily(reverseTestRemoteSel)
 	require.NoError(t, err)
+	deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
 	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(family, reverseTestIdentityNormalizer{})
 
 	identityVersion := semver.MustParse("9.9.1")

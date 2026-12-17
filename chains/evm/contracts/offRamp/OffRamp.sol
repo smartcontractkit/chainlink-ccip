@@ -345,8 +345,7 @@ contract OffRamp is ITypeAndVersion, Ownable2StepMsgSender {
         if (implAddress == address(0)) {
           revert InboundImplementationNotFound(ccvsToQuery[i], verifierResults[verifierResultsIndex[i]]);
         }
-        ICrossChainVerifierV1(implAddress)
-          .verifyMessage({
+        ICrossChainVerifierV1(implAddress).verifyMessage({
           message: message, messageId: messageId, verifierResults: verifierResults[verifierResultsIndex[i]]
         });
       }

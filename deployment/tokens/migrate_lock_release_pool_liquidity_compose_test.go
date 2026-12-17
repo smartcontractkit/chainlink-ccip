@@ -66,6 +66,7 @@ func newMigrationComposeTestEnv(t *testing.T, oldPoolVersion *semver.Version) cl
 	t.Helper()
 	family, err := chainsel.GetSelectorFamily(reverseTestLocalSel)
 	require.NoError(t, err)
+	deploy.GetAddressNormalizerRegistry().ResetAddressNormalizersForTest()
 	deploy.GetAddressNormalizerRegistry().RegisterAddressNormalizer(family, reverseTestIdentityNormalizer{})
 
 	ds := datastore.NewMemoryDataStore()

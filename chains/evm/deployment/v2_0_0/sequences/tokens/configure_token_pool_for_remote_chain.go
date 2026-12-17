@@ -1,10 +1,8 @@
 package tokens
 
 import (
-	"bytes"
 	"fmt"
 	"math/big"
-	"slices"
 	"time"
 
 	"github.com/Masterminds/semver/v3"
@@ -17,7 +15,6 @@ import (
 
 	"github.com/smartcontractkit/chainlink-ccip/deployment/finality"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/tokens"
-	"github.com/smartcontractkit/chainlink-ccip/deployment/utils"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/sequences"
 
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/operations/advanced_pool_hooks"
@@ -25,8 +22,6 @@ import (
 	v17seq "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/sequences"
 
 	evmutils "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/utils"
-	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/operations/type_and_version"
-	v150adapters "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_5_0/adapters"
 )
 
 // ConfigureTokenPoolForRemoteChainInput is the input for the ConfigureTokenPoolForRemoteChain sequence.
@@ -61,394 +56,32 @@ var ConfigureTokenPoolForRemoteChain = cldf_ops.NewSequence(
 	semver.MustParse("2.0.0"),
 	"Configures a token pool on an EVM chain for transfers with other chains",
 	func(b cldf_ops.Bundle, chain evm.Chain, input ConfigureTokenPoolForRemoteChainInput) (output sequences.OnChainOutput, err error) {
-		if err := input.Validate(chain); err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("invalid input: %w", err)
-		}
-		writes := make([]evm_contract.WriteOutput, 0)
-
-		localDecimalsReport, err := cldf_ops.ExecuteOperation(b, token_pool.GetTokenDecimals, chain, evm_contract.FunctionInput[struct{}]{
-			ChainSelector: input.ChainSelector,
-			Address:       input.TokenPoolAddress,
-		})
+		plan, err := resolveRemoteChainWrites(b, chain, input)
 		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to get token decimals: %w", err)
+			return sequences.OnChainOutput{}, err
 		}
-
-		tvReport, err := cldf_ops.ExecuteOperation(b, type_and_version.GetTypeAndVersion, chain, evm_contract.FunctionInput[struct{}]{
-			ChainSelector: chain.Selector,
-			Address:       input.TokenPoolAddress,
-			Args:          struct{}{},
-		})
+		writes, err := emitRemoteChainWrites(b, chain, input.TokenPoolAddress, []remoteChainWrites{plan})
 		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to get type and version of token pool: %w", err)
+			return sequences.OnChainOutput{}, err
 		}
-
-		// Fetch rate limit buckets from input config
-		outbounds := input.RemoteChainConfig.GetOutboundRateLimitBuckets()
-		inbounds := input.RemoteChainConfig.GetInboundRateLimitBuckets()
-		defaultOutboundBucket, defaultOutboundExists := outbounds.DefaultBucket()
-		defaultInboundBucket, defaultInboundExists := inbounds.DefaultBucket()
-		if defaultOutboundExists != defaultInboundExists {
-			return sequences.OnChainOutput{}, fmt.Errorf(
-				"default outbound and inbound rate limits must both be specified together in deployment input, provided on MigrationMetadata, or fully omitted from both for remote chain %d",
-				input.RemoteChainSelector,
-			)
-		}
-
-		// Resolve default outbound/inbound TPRL limits using the following precedence rules:
-		// (1) if both default buckets are provided in the deployment input → GenerateTPRLConfigs (explicit user input has the highest precedence)
-		// (2) else if rate limits are provided via migration metadata → use imported legacy rate limits as-is (top-level changeset will have already handled decimal rebasing)
-		// (3) else if rate limits are omitted from input and metadata → use the same limits that are on-chain if the remote is already supported otherwise use disabled limits
-		// (4) else error — partial defaults in input or metadata are too ambiguous to safely proceed
-		var outboundRateLimiterConfig tokens.RateLimiterConfig
-		var inboundRateLimiterConfig tokens.RateLimiterConfig
-		imported := input.RemoteChainConfig.MigrationMetadata
-		switch {
-		case defaultOutboundExists && defaultInboundExists:
-			outboundRateLimiterConfig, inboundRateLimiterConfig = tokens.GenerateTPRLConfigs(
-				defaultOutboundBucket.RateLimit,
-				defaultInboundBucket.RateLimit,
-				localDecimalsReport.Output,
-				input.RemoteChainConfig.RemoteDecimals,
-				chain.Family(),
-				tvReport.Output.Version,
-				tvReport.Output.Type.String(),
-			)
-
-		case imported.LegacyRateLimits != nil:
-			outboundRateLimiterConfig = imported.LegacyRateLimits.Outbound
-			inboundRateLimiterConfig = imported.LegacyRateLimits.Inbound
-
-			// EMERGENCY EXCEPTION: a v1.5.0 *AndProxy pool forwards every transfer
-			// to a previous pool that applies its OWN rate limiter, so the
-			// effective limit is the tighter of the two. The legacy reader only saw
-			// the proxy pool. Remove this once legacy pools are migrated.
-			if imported.LegacyPoolVersion != nil &&
-				imported.LegacyPoolVersion.Equal(utils.Version_1_5_0) &&
-				(imported.LegacyPoolType == utils.BurnMintTokenPoolAndProxy.String() ||
-					imported.LegacyPoolType == utils.LockReleaseTokenPoolAndProxy.String()) {
-				if len(imported.LegacyPoolAddress) == 0 {
-					return sequences.OnChainOutput{}, fmt.Errorf(
-						"v1.5.0 *AndProxy pool detected for lane %d but LegacyPoolAddress is empty",
-						input.RemoteChainSelector,
-					)
-				}
-				effective, err := v150adapters.EffectiveMigrationRateLimits(
-					b,
-					chain,
-					common.BytesToAddress(imported.LegacyPoolAddress),
-					input.RemoteChainSelector,
-					outboundRateLimiterConfig,
-					inboundRateLimiterConfig,
-					input.RemoteChainConfig.RemoteDecimals,
-					localDecimalsReport.Output,
-				)
-				if err != nil {
-					return sequences.OnChainOutput{}, fmt.Errorf(
-						"failed to resolve effective rate limits for v1.5.0 *AndProxy pool: %w", err,
-					)
-				}
-				outboundRateLimiterConfig = effective.Outbound
-				inboundRateLimiterConfig = effective.Inbound
-			}
-
-		case (!defaultOutboundExists && !defaultInboundExists) && imported.LegacyRateLimits == nil:
-			if input.RemoteChainAlreadySupported {
-				// Idempotent behavior: if we're re-calling this sequence and no rate limits are
-				// specified, then we re-use whatever is currently onchain to avoid accidentally
-				// overwriting existing onchain config
-				rlStateReport, err := cldf_ops.ExecuteOperation(b, token_pool.GetCurrentRateLimiterState, chain, evm_contract.FunctionInput[token_pool.GetCurrentRateLimiterStateArgs]{
-					ChainSelector: input.ChainSelector,
-					Address:       input.TokenPoolAddress,
-					Args: token_pool.GetCurrentRateLimiterStateArgs{
-						RemoteChainSelector: input.RemoteChainSelector,
-						FastFinality:        false,
-					},
-				}, cldf_ops.WithForceExecute[evm_contract.FunctionInput[token_pool.GetCurrentRateLimiterStateArgs], evm.Chain]())
-				if err != nil {
-					return sequences.OnChainOutput{}, fmt.Errorf("failed to get default rate limiter state for remote chain %d: %w", input.RemoteChainSelector, err)
-				}
-				outboundRateLimiterConfig = tokens.RateLimiterConfig{
-					IsEnabled: rlStateReport.Output.OutboundRateLimiterState.IsEnabled,
-					Capacity:  rlStateReport.Output.OutboundRateLimiterState.Capacity,
-					Rate:      rlStateReport.Output.OutboundRateLimiterState.Rate,
-				}
-				inboundRateLimiterConfig = tokens.RateLimiterConfig{
-					IsEnabled: rlStateReport.Output.InboundRateLimiterState.IsEnabled,
-					Capacity:  rlStateReport.Output.InboundRateLimiterState.Capacity,
-					Rate:      rlStateReport.Output.InboundRateLimiterState.Rate,
-				}
-			} else {
-				// If none of the above sources provided default rate limits, we will fall back to
-				// a disabled rate limiter by default (idempotent if chain is not yet supported).
-				outboundRateLimiterConfig = tokens.RateLimiterConfig{IsEnabled: false, Capacity: big.NewInt(0), Rate: big.NewInt(0)}
-				inboundRateLimiterConfig = tokens.RateLimiterConfig{IsEnabled: false, Capacity: big.NewInt(0), Rate: big.NewInt(0)}
-			}
-
-		default:
-			return sequences.OnChainOutput{}, fmt.Errorf(
-				"default outbound and inbound rate limits must both be specified together in deployment input, provided on MigrationMetadata, or fully omitted from both for remote chain %d",
-				input.RemoteChainSelector,
-			)
-		}
-
-		// Default rate limit bucket should be fully resolved at this point
-		rlInputs := []tokens.TPRLRateLimitBucket{
-			{
-				OutboundRateLimiterConfig: outboundRateLimiterConfig,
-				InboundRateLimiterConfig:  inboundRateLimiterConfig,
-				FastFinality:              false,
-			},
-		}
-
-		// Handle fast finality rate limits
-		ffOutboundBucket, ffOutboundExists := outbounds.FastFinalityBucket()
-		ffInboundBucket, ffInboundExists := inbounds.FastFinalityBucket()
-		if ffOutboundExists != ffInboundExists {
-			return sequences.OnChainOutput{}, fmt.Errorf(
-				"fast-finality rate limits for remote chain %d require both OutboundRateLimits and InboundRateLimits to include a bucket with fastFinality=true, or neither",
-				input.RemoteChainSelector,
-			)
-		}
-		if ffOutboundExists && ffInboundExists {
-			customOutboundRateLimiterConfig, customInboundRateLimiterConfig := tokens.GenerateTPRLConfigs(
-				ffOutboundBucket.RateLimit,
-				ffInboundBucket.RateLimit,
-				localDecimalsReport.Output,
-				input.RemoteChainConfig.RemoteDecimals,
-				chain.Family(),
-				tvReport.Output.Version,
-				tvReport.Output.Type.String(),
-			)
-			rlInputs = append(rlInputs, tokens.TPRLRateLimitBucket{
-				OutboundRateLimiterConfig: customOutboundRateLimiterConfig,
-				InboundRateLimiterConfig:  customInboundRateLimiterConfig,
-				FastFinality:              true,
-			})
-		}
-
-		// Set CCVs for the remote chain (idempotent: only apply when on-chain differs from desired)
-		if input.AdvancedPoolHooks != (common.Address{}) {
-			ccvArg, needCCVUpdate, err := makeCCVUpdates(
-				b, chain, input.ChainSelector, input.AdvancedPoolHooks, input.RemoteChainSelector,
-				input.RemoteChainConfig.InboundCCVs,
-				input.RemoteChainConfig.OutboundCCVs,
-				input.RemoteChainConfig.InboundCCVsToAddAboveThreshold,
-				input.RemoteChainConfig.OutboundCCVsToAddAboveThreshold,
-			)
-			if err != nil {
-				return sequences.OnChainOutput{}, fmt.Errorf("make CCV updates: %w", err)
-			}
-			if needCCVUpdate && ccvArg != nil {
-				setCCVsReport, err := cldf_ops.ExecuteOperation(b, advanced_pool_hooks.ApplyCCVConfigUpdates, chain, evm_contract.FunctionInput[[]advanced_pool_hooks.CCVConfigArg]{
-					ChainSelector: input.ChainSelector,
-					Address:       input.AdvancedPoolHooks,
-					Args:          []advanced_pool_hooks.CCVConfigArg{*ccvArg},
-				})
-				if err != nil {
-					return sequences.OnChainOutput{}, fmt.Errorf("failed to set CCVs: %w", err)
-				}
-				writes = append(writes, setCCVsReport.Output)
-			}
-		}
-
-		// If the chain is already supported
-		// 1. Check remote token, remove and re-add remote config if requested remote token is different
-		// 2. Check existing rate limiters and update if necessary
-		// 3. Check existing remote pools and add requested remote pool if it does not exist
-		removes := make([]uint64, 0, 1) // Cap == 1 because we may need to remove the chain if the remote token is different
-		if input.RemoteChainAlreadySupported {
-			// Check existing remote token
-			getRemoteTokenReport, err := cldf_ops.ExecuteOperation(b, token_pool.GetRemoteToken, chain, evm_contract.FunctionInput[uint64]{
-				ChainSelector: input.ChainSelector,
-				Address:       input.TokenPoolAddress,
-				Args:          input.RemoteChainSelector,
-			}, cldf_ops.WithForceExecute[evm_contract.FunctionInput[uint64], evm.Chain]())
-			if err != nil {
-				return sequences.OnChainOutput{}, fmt.Errorf("failed to get remote token: %w", err)
-			}
-			if !bytes.Equal(getRemoteTokenReport.Output, input.RemoteChainConfig.RemoteToken) {
-				removes = append(removes, input.RemoteChainSelector)
-			}
-
-			// Only proceed further if we do NOT need to remove and re-add the chain
-			if len(removes) == 0 {
-				// Check and update TPRL buckets in rlInputs (default always; fast-finality only when paired FF floats exist on RemoteChainConfig).
-				rateLimitersReport, err := maybeUpdateRateLimiters(
-					b,
-					chain,
-					input.ChainSelector,
-					input.TokenPoolAddress,
-					input.RemoteChainSelector,
-					rlInputs,
-				)
-				if err != nil {
-					return sequences.OnChainOutput{}, fmt.Errorf("failed to maybe update rate limiters: %w", err)
-				}
-				if rateLimitersReport != nil {
-					writes = append(writes, *rateLimitersReport)
-				}
-
-				// Check existing remote pools and add any missing (active pool's remote pools first for upgrade, then requested pool)
-				getRemotePoolsReport, err := cldf_ops.ExecuteOperation(b, token_pool.GetRemotePools, chain, evm_contract.FunctionInput[uint64]{
-					ChainSelector: input.ChainSelector,
-					Address:       input.TokenPoolAddress,
-					Args:          input.RemoteChainSelector,
-				}, cldf_ops.WithForceExecute[evm_contract.FunctionInput[uint64], evm.Chain]())
-				if err != nil {
-					return sequences.OnChainOutput{}, fmt.Errorf("failed to get remote pools: %w", err)
-				}
-				existingPools := getRemotePoolsReport.Output
-				containsPool := func(pool []byte) bool {
-					return slices.ContainsFunc(existingPools, func(addr []byte) bool { return bytes.Equal(addr, pool) })
-				}
-				// Add active pool's remote pools first to protect inflight messages during cutover.
-				for _, activePoolAddr := range imported.LegacyRemotePools {
-					// Skip empty entries: LeftPadBytes(nil, 32) would otherwise register a 32-zero-byte remote pool.
-					if len(activePoolAddr) == 0 {
-						continue
-					}
-					padded := common.LeftPadBytes(activePoolAddr, 32)
-					if !containsPool(padded) {
-						addReport, err := cldf_ops.ExecuteOperation(b, token_pool.AddRemotePool, chain, evm_contract.FunctionInput[token_pool.AddRemotePoolArgs]{
-							ChainSelector: input.ChainSelector,
-							Address:       input.TokenPoolAddress,
-							Args: token_pool.AddRemotePoolArgs{
-								RemoteChainSelector: input.RemoteChainSelector,
-								RemotePoolAddress:   padded,
-							},
-						})
-						if err != nil {
-							return sequences.OnChainOutput{}, fmt.Errorf("failed to add active pool remote pool: %w", err)
-						}
-						writes = append(writes, addReport.Output)
-						existingPools = append(existingPools, padded)
-					}
-				}
-				// Skip an empty requested pool: LeftPadBytes(nil, 32) would otherwise register a 32-zero-byte remote pool.
-				if len(input.RemoteChainConfig.RemotePool) > 0 && !containsPool(common.LeftPadBytes(input.RemoteChainConfig.RemotePool, 32)) {
-					addRemotePoolsReport, err := cldf_ops.ExecuteOperation(b, token_pool.AddRemotePool, chain, evm_contract.FunctionInput[token_pool.AddRemotePoolArgs]{
-						ChainSelector: input.ChainSelector,
-						Address:       input.TokenPoolAddress,
-						Args: token_pool.AddRemotePoolArgs{
-							RemoteChainSelector: input.RemoteChainSelector,
-							RemotePoolAddress:   common.LeftPadBytes(input.RemoteChainConfig.RemotePool, 32),
-						},
-					})
-					if err != nil {
-						return sequences.OnChainOutput{}, fmt.Errorf("failed to add remote pool: %w", err)
-					}
-					writes = append(writes, addRemotePoolsReport.Output)
-				}
-
-				// Update token transfer fee configuration (chain is already supported)
-				tokenTransferFeeWrites, err := applyTokenTransferFeeConfigIfNeeded(b, chain, input, input.RemoteChainSelector)
-				if err != nil {
-					return sequences.OnChainOutput{}, fmt.Errorf("failed to apply token transfer fee config updates: %w", err)
-				}
-				writes = append(writes, tokenTransferFeeWrites...)
-
-				// Return early as no further action is required
-				batchOp, err := evm_contract.NewBatchOperationFromWrites(writes)
-				if err != nil {
-					return sequences.OnChainOutput{}, fmt.Errorf("failed to create batch operation from writes: %w", err)
-				}
-
-				return sequences.OnChainOutput{BatchOps: []mcms_types.BatchOperation{batchOp}}, nil
-			}
-		}
-
-		// If the chain is not supported, apply the config for the remote chain
-		// Build remote pool list: active pool's remote pools first (for upgrade cutover), then the requested pool.
-		// Dedupe by normalized 32-byte value: the legacy pool may store the same remote pool as both a raw
-		// (20-byte) and a left-padded (32-byte) entry, which LeftPadBytes normalizes to the same value.
-		// Without dedupe the on-chain ApplyChainUpdates add reverts with PoolAlreadyAdded.
-		remotePoolAddresses := make([][]byte, 0, len(imported.LegacyRemotePools)+1)
-		seenPools := make(map[string]struct{}, len(imported.LegacyRemotePools)+1)
-		for _, raw := range slices.Concat(imported.LegacyRemotePools, [][]byte{input.RemoteChainConfig.RemotePool}) {
-			// Skip empty entries: LeftPadBytes(nil, 32) would otherwise register a 32-zero-byte remote pool.
-			if len(raw) > 0 {
-				paddedAddr := common.LeftPadBytes(raw, 32)
-				stringAddr := string(paddedAddr)
-				if _, ok := seenPools[stringAddr]; ok {
-					continue
-				}
-				remotePoolAddresses = append(remotePoolAddresses, paddedAddr)
-				seenPools[stringAddr] = struct{}{}
-			}
-		}
-
-		applyChainUpdatesReport, err := cldf_ops.ExecuteOperation(b, token_pool.ApplyChainUpdates, chain, evm_contract.FunctionInput[token_pool.ApplyChainUpdatesArgs]{
-			ChainSelector: input.ChainSelector,
-			Address:       input.TokenPoolAddress,
-			Args: token_pool.ApplyChainUpdatesArgs{
-				RemoteChainSelectorsToRemove: removes,
-				ChainsToAdd: []token_pool.ChainUpdate{
-					{
-						RemoteChainSelector: input.RemoteChainSelector,
-						RemotePoolAddresses: remotePoolAddresses,
-						RemoteTokenAddress:  common.LeftPadBytes(input.RemoteChainConfig.RemoteToken, 32),
-						OutboundRateLimiterConfig: token_pool.Config{
-							IsEnabled: outboundRateLimiterConfig.IsEnabled,
-							Capacity:  outboundRateLimiterConfig.Capacity,
-							Rate:      outboundRateLimiterConfig.Rate,
-						},
-						InboundRateLimiterConfig: token_pool.Config{
-							IsEnabled: inboundRateLimiterConfig.IsEnabled,
-							Capacity:  inboundRateLimiterConfig.Capacity,
-							Rate:      inboundRateLimiterConfig.Rate,
-						},
-					},
-				},
-			},
-		})
-		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to apply chain updates: %w", err)
-		}
-		writes = append(writes, applyChainUpdatesReport.Output)
-
-		// Check and update TPRL buckets in rlInputs (default always; fast-finality only when paired FF floats exist on RemoteChainConfig).
-		rateLimitersReport, err := maybeUpdateRateLimiters(
-			b,
-			chain,
-			input.ChainSelector,
-			input.TokenPoolAddress,
-			input.RemoteChainSelector,
-			rlInputs,
-		)
-		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to maybe update rate limiters: %w", err)
-		}
-		if rateLimitersReport != nil {
-			writes = append(writes, *rateLimitersReport)
-		}
-
-		// Apply token transfer fee config on the v2 pool after the remote chain exists.
-		tokenTransferFeeWrites, err := applyTokenTransferFeeConfigIfNeeded(b, chain, input, input.RemoteChainSelector)
-		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to apply token transfer fee config updates: %w", err)
-		}
-		writes = append(writes, tokenTransferFeeWrites...)
-
 		batchOp, err := evm_contract.NewBatchOperationFromWrites(writes)
 		if err != nil {
 			return sequences.OnChainOutput{}, fmt.Errorf("failed to create batch operation from writes: %w", err)
 		}
-
 		return sequences.OnChainOutput{BatchOps: []mcms_types.BatchOperation{batchOp}}, nil
 	},
 )
 
-// maybeUpdateRateLimiters checks and updates each TPRL bucket listed in desiredRateLimiterConfigs (by FastFinality flag).
-// Returns nil if no update is needed.
-func maybeUpdateRateLimiters(
+// resolveRateLimitUpdates checks each desired TPRL bucket against on-chain state and returns the
+// args that still need writing.
+func resolveRateLimitUpdates(
 	b cldf_ops.Bundle,
 	chain evm.Chain,
 	chainSelector uint64,
 	tokenPoolAddress common.Address,
 	remoteChainSelector uint64,
 	desiredRateLimiterConfigs []tokens.TPRLRateLimitBucket,
-) (*evm_contract.WriteOutput, error) {
+) ([]token_pool.RateLimitConfigArgs, error) {
 	args := []token_pool.RateLimitConfigArgs{}
 	for _, desiredRL := range desiredRateLimiterConfigs {
 		// Check existing rate limiters
@@ -487,15 +120,7 @@ func maybeUpdateRateLimiters(
 		}
 	}
 
-	if len(args) > 0 {
-		setInboundRateLimiterReport, err := setRateLimiterConfigWithLaneVisibilityRetry(b, chain, tokenPoolAddress, args)
-		if err != nil {
-			return nil, fmt.Errorf("failed to set rate limiter config: %w", err)
-		}
-		return setInboundRateLimiterReport, nil
-	}
-
-	return nil, nil
+	return args, nil
 }
 
 // setRateLimiterConfigWithLaneVisibilityRetry executes SetRateLimitConfig with a short block-scale
@@ -557,25 +182,6 @@ func rateLimiterConfigsEqual(current token_pool.TokenBucket, desired tokens.Rate
 	return current.IsEnabled == desired.IsEnabled &&
 		current.Capacity.Cmp(desired.Capacity) == 0 &&
 		current.Rate.Cmp(desired.Rate) == 0
-}
-
-func applyTokenTransferFeeConfigIfNeeded(b cldf_ops.Bundle, chain evm.Chain, input ConfigureTokenPoolForRemoteChainInput, remoteChainSelector uint64) ([]evm_contract.WriteOutput, error) {
-	ttfcArgs, err := makeTokenTransferFeeConfigUpdates(b, chain, input, remoteChainSelector)
-	if err != nil {
-		return nil, fmt.Errorf("failed to make token transfer fee config updates: %w", err)
-	}
-	if len(ttfcArgs.DisableTokenTransferFeeConfigs) == 0 && len(ttfcArgs.TokenTransferFeeConfigArgs) == 0 {
-		return nil, nil
-	}
-	report, err := cldf_ops.ExecuteOperation(b, token_pool.ApplyTokenTransferFeeConfigUpdates, chain, evm_contract.FunctionInput[token_pool.ApplyTokenTransferFeeConfigUpdatesArgs]{
-		ChainSelector: input.ChainSelector,
-		Address:       input.TokenPoolAddress,
-		Args:          ttfcArgs,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return []evm_contract.WriteOutput{report.Output}, nil
 }
 
 func makeTokenTransferFeeConfigUpdates(b cldf_ops.Bundle, chain evm.Chain, input ConfigureTokenPoolForRemoteChainInput, remoteChainSelector uint64) (token_pool.ApplyTokenTransferFeeConfigUpdatesArgs, error) {

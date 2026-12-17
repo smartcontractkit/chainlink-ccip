@@ -2,6 +2,8 @@ package tokens
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/ethereum/go-ethereum/common"
 	cldf_chain "github.com/smartcontractkit/chainlink-deployments-framework/chain"
@@ -26,7 +28,8 @@ var SetTokenTransferFeeConfigForTokenPools = operations.NewSequence(
 		}
 
 		writes := make([]contract.WriteOutput, 0)
-		for pool, cfg := range input.Settings {
+		for _, pool := range slices.Sorted(maps.Keys(input.Settings)) {
+			cfg := input.Settings[pool]
 			src := chain.Selector
 			if !common.IsHexAddress(pool) {
 				return sequences.OnChainOutput{}, fmt.Errorf("invalid pool address for src %d: %s", src, pool)
@@ -42,7 +45,8 @@ var SetTokenTransferFeeConfigForTokenPools = operations.NewSequence(
 				TokenTransferFeeConfigArgs:     []token_pool.TokenTransferFeeConfigArgs{},
 			}
 
-			for dst, fee := range cfg {
+			for _, dst := range slices.Sorted(maps.Keys(cfg)) {
+				fee := cfg[dst]
 				if fee == nil || !fee.IsEnabled {
 					args.DisableTokenTransferFeeConfigs = append(args.DisableTokenTransferFeeConfigs, dst)
 				} else {

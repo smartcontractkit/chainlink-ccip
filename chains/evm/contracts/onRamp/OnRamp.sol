@@ -78,7 +78,7 @@ contract OnRamp is IEVM2AnyOnRampClient, ITypeAndVersion, Ownable2StepMsgSender 
   // solhint-disable-next-line gas-struct-packing
   struct StaticConfig {
     uint64 chainSelector; // ─────────╮ Local chain selector.
-    IRMN rmnRemote; //          │ RMN remote address.
+    IRMN rmnRemote; //                │ RMN remote address.
     uint32 maxUSDCentsPerMessage; // ─╯ Maximum USD cent value per message.
     address tokenAdminRegistry; // Token admin registry address.
   }
@@ -1074,7 +1074,8 @@ contract OnRamp is IEVM2AnyOnRampClient, ITypeAndVersion, Ownable2StepMsgSender 
 
     (uint32 updatedGasLimitSum, uint256 execCostInUSDCents, uint256 feeTokenPrice, uint256 percentMultiplier) = IFeeQuoter(
         s_dynamicConfig.feeQuoter
-      ).quoteGasForExec(destChainSelector, gasLimitSum, bytesOverheadSum, message.feeToken);
+      )
+      .quoteGasForExec(destChainSelector, gasLimitSum, bytesOverheadSum, message.feeToken);
 
     // Example:
     // - feeTokenPrice = $15 = 15e18

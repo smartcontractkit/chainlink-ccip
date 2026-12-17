@@ -14,6 +14,11 @@ import (
 	"github.com/smartcontractkit/chainlink-ccip/internal/libs"
 )
 
+const (
+	destChainFamilyLabel = "destChainFamily"
+	destChainIDLabel     = "destChainID"
+)
+
 var (
 	PromCCTPv2AttestationAPILatencyHistogram = promauto.NewHistogramVec(
 		prometheus.HistogramOpts{
@@ -31,7 +36,13 @@ var (
 			},
 		},
 		[]string{
-			"destChainFamily", "destChainID", "sourceChainFamily", "sourceChainID", "sourceDomain", "success", "httpStatus",
+			destChainFamilyLabel,
+			destChainIDLabel,
+			"sourceChainFamily",
+			"sourceChainID",
+			"sourceDomain",
+			"success",
+			"httpStatus",
 		},
 	)
 
@@ -41,7 +52,7 @@ var (
 			Help:    "Latency of CCTP v2 Observe() calls",
 			Buckets: prometheus.DefBuckets,
 		},
-		[]string{"destChainFamily", "destChainID"},
+		[]string{destChainFamilyLabel, destChainIDLabel},
 	)
 
 	PromCCTPv2DepositHashCalculationErrorCounter = promauto.NewCounterVec(
@@ -49,7 +60,7 @@ var (
 			Name: "ccip_exec_tokendata_cctpv2_deposit_hash_calculation_error",
 			Help: "Count of CCTP v2 deposit hash calculation errors",
 		},
-		[]string{"destChainFamily", "destChainID", "sourceChainFamily", "sourceChainID", "sourceDomain"},
+		[]string{destChainFamilyLabel, destChainIDLabel, "sourceChainFamily", "sourceChainID", "sourceDomain"},
 	)
 
 	PromCCTPv2MessageToTokenDataErrorCounter = promauto.NewCounterVec(
@@ -57,7 +68,7 @@ var (
 			Name: "ccip_exec_tokendata_cctpv2_message_to_token_data_error",
 			Help: "Count of CCTP v2 message to token data conversion errors",
 		},
-		[]string{"destChainFamily", "destChainID", "sourceChainFamily", "sourceChainID", "sourceDomain"},
+		[]string{destChainFamilyLabel, destChainIDLabel, "sourceChainFamily", "sourceChainID", "sourceDomain"},
 	)
 
 	PromCCTPv2AssignTokenDataFailureCounter = promauto.NewCounterVec(
@@ -65,7 +76,7 @@ var (
 			Name: "ccip_exec_tokendata_cctpv2_assign_token_data_failure",
 			Help: "Count of CCTP v2 token data assignment failures",
 		},
-		[]string{"destChainFamily", "destChainID", "sourceChainFamily", "sourceChainID", "sourceDomain"},
+		[]string{destChainFamilyLabel, destChainIDLabel, "sourceChainFamily", "sourceChainID", "sourceDomain"},
 	)
 )
 

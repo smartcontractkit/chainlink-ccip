@@ -13,7 +13,6 @@ OPTIMIZE_RUNS_ONRAMP=1500
 OPTIMIZE_RUNS_OFFRAMP=23000
 OPTIMIZE_RUNS_FEE_QUOTER=27500
 OPTIMIZE_RUNS_LARGE_POOL=17000
-OPTIMIZE_RUNS_SUCCINCT_ZK_VERIFIER=15000
 OPTIMIZE_RUNS_CONNECTION_POLICY_STORE=50
 OPTIMIZE_RUNS_SECURITY_POLICY_STORE=1000
 OPTIMIZE_RUNS_POOL_CONFIG_MANAGER=50
@@ -75,9 +74,6 @@ function getOptimizations() {
       "FeeQuoter")
         optimize_runs_override="--optimizer-runs $OPTIMIZE_RUNS_FEE_QUOTER"
         ;;
-      "SuccinctZKVerifier")
-        optimize_runs_override="--optimizer-runs $OPTIMIZE_RUNS_SUCCINCT_ZK_VERIFIER"
-        ;;
       "SiloedUSDCTokenPool")
         optimize_runs_override="--optimizer-runs $OPTIMIZE_RUNS_LARGE_POOL"
         ;;
@@ -106,7 +102,6 @@ compileContract Proxy
 compileContract ccvs/CommitteeVerifier
 compileContract ccvs/CCTPVerifier
 compileContract ccvs/LombardVerifier
-compileContract ccvs/SuccinctZKVerifier
 compileContract ccvs/VersionedVerifierResolver
 compileContract onRamp/OnRamp
 compileContract executor/Executor

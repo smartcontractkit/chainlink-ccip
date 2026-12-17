@@ -699,9 +699,12 @@ func TestMcmWithTimelock(t *testing.T) {
 									require.NoError(t, err, "failed to get account info")
 								}
 
-								require.Equal(t,
+								// The on-chain clock and the block time the RPC reports can differ by a second
+								// (seen on Alpenglow), so allow that much.
+								require.InDelta(t,
 									tx.BlockTime.Time().Add(time.Duration(opToSchedule.Delay)*time.Second).Unix(),
 									int64(opAccount.Timestamp),
+									1,
 									"Scheduled Times don't match",
 								)
 

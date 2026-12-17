@@ -23,6 +23,8 @@ import (
 	"github.com/smartcontractkit/chainlink-ccip/pkg/logutil"
 )
 
+const destChainSelectorKey = "destChainSelector"
+
 // Analyzer-relevant log messages. Data-access milestones (what was actually read) and
 // nonce-retrieval anomalies; each must equal the logged msg exactly.
 const (
@@ -258,7 +260,7 @@ func prepareSourceChainRequest(
 			{
 				ReadName: consts.MethodNameOnRampGetDestChainConfig,
 				Params: map[string]any{
-					"destChainSelector": destChainSelector,
+					destChainSelectorKey: destChainSelector,
 				},
 				ReturnVal: &onRampDestConfig,
 			},
@@ -477,7 +479,7 @@ func (l *DefaultAccessor) GetExpectedNextSequenceNumber(
 		consts.MethodNameGetExpectedNextSequenceNumber,
 		primitives.Unconfirmed,
 		map[string]any{
-			"destChainSelector": destChainSelector,
+			destChainSelectorKey: destChainSelector,
 		},
 		&expectedNextSequenceNumber,
 	)
@@ -821,7 +823,7 @@ func (l *DefaultAccessor) GetChainFeePriceUpdate(
 			ReadName: consts.MethodNameGetFeePriceUpdate,
 			Params: map[string]any{
 				// That actually means that this selector is a source chain for the destChain
-				"destChainSelector": chain,
+				destChainSelectorKey: chain,
 			},
 			// Pass a new pointer directly for type inference by the reader
 			ReturnVal: new(cciptypes.TimestampedUnixBig),

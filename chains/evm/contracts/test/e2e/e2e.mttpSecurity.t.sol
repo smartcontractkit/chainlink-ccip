@@ -305,4 +305,10 @@ contract DefaultInheritingPolicyEngine is IPolicyEngine {
   ) external pure override returns (uint256) {
     return 0;
   }
+
+  function upgradePolicy(
+    address,
+    address,
+    bytes calldata
+  ) external override {}
 }

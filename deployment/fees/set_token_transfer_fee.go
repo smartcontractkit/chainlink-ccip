@@ -2,6 +2,8 @@ package fees
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
@@ -109,8 +111,11 @@ func makeApply(feeRegistry *FeeAdapterRegistry, mcmsRegistry *changesets.MCMSRea
 			// an FeeQ with version v1.6.0 and pair B has an FeeQ with version v2.0.0. In these cases
 			// we need to execute the fee update for pair A using the v1.6 adapter and the fee update
 			// for pair B using the v2.0 adapter as the logic differs between versions. The map below
-			// will be used to group updates by AddressRefKey so that we can execute them correctly.
-			feeGroups := map[datastore.AddressRefKey]FeeGroup{}
+			// can be used to group updates by fee contract so that we can execute them correctly. We
+			// key by `Key().String()` rather than the `AddressRefKey` interface: its concrete struct
+			// holds a *semver.Version pointer - so map equality would compare pointers and split the
+			// same fee contract into one group per resolution.
+			feeGroups := map[string]FeeGroup{}
 			for _, dst := range src.Settings {
 				// Version inference part 1: we use the router contract to infer the currently configured on ramp
 				onRampRef, err := srcResolver.GetOnRampRef(e.OperationsBundle, e.BlockChains, e.DataStore, src.Selector, dst.Selector)
@@ -126,6 +131,9 @@ func makeApply(feeRegistry *FeeAdapterRegistry, mcmsRegistry *changesets.MCMSRea
 				feeQuoterRef, err := onRampAdp.GetFeeContractRef(e.OperationsBundle, e.BlockChains, e.DataStore, onRampRef, src.Selector, dst.Selector)
 				if err != nil {
 					return cldf.ChangesetOutput{}, fmt.Errorf("failed to get fee contract ref for src %d and dst %d: %w", src.Selector, dst.Selector, err)
+				}
+				if feeQuoterRef.Version == nil {
+					return cldf.ChangesetOutput{}, fmt.Errorf("fee contract ref for src %d and dst %d has no version", src.Selector, dst.Selector)
 				}
 				feeQuoterAdp, ok := feeRegistry.GetFeeAdapter(srcFamily, feeQuoterRef.Version)
 				if !ok {
@@ -149,8 +157,9 @@ func makeApply(feeRegistry *FeeAdapterRegistry, mcmsRegistry *changesets.MCMSRea
 				}
 
 				// Operations are grouped by fee contract to ensure the correct bindings are used
-				if _, exists := feeGroups[feeQuoterRef.Key()]; !exists {
-					feeGroups[feeQuoterRef.Key()] = FeeGroup{
+				groupKey := feeQuoterRef.Key().String()
+				if _, exists := feeGroups[groupKey]; !exists {
+					feeGroups[groupKey] = FeeGroup{
 						settings: map[uint64]map[string]*TokenTransferFeeArgs{},
 						fqRefDS:  feeQuoterRef,
 						adapter:  feeQuoterAdp,
@@ -158,10 +167,11 @@ func makeApply(feeRegistry *FeeAdapterRegistry, mcmsRegistry *changesets.MCMSRea
 				}
 
 				// Assign the settings for this dst to the appropriate group
-				feeGroups[feeQuoterRef.Key()].settings[dst.Selector] = dstSettings
+				feeGroups[groupKey].settings[dst.Selector] = dstSettings
 			}
 
-			for _, group := range feeGroups {
+			for _, groupKey := range slices.Sorted(maps.Keys(feeGroups)) {
+				group := feeGroups[groupKey]
 				if len(group.settings) == 0 {
 					continue
 				}
@@ -211,15 +221,21 @@ func inferTokenTransferFeeArgs(e cldf.Environment, onRampAdapter FeeAdapter, fqA
 		fallbacks = onchainCfg
 		e.Logger.Infof("Token transfer fee config for src %d, dst %d, and token %s is already set on-chain; using on-chain values as defaults: %+v", src, dst, cfg.Address, fallbacks)
 	} else {
-		// NOTE: the default depends on the OnRamp version, not the FeeQuoter version: a 2.0 OnRamp charges
-		// the lane's token network fee on top, so the FeeQuoter default must be zero, whereas a 1.x OnRamp
-		// has no token network fee and the FeeQuoter is the only charge. Resolving the default from the OnRamp
-		// adapter keeps that version-specific knowledge in the adapter.
+		// NOTE: the default comes from the adapter resolved for the OnRamp version, which encodes that
+		// version's fee model. Callers must not zero it here: on Solana the per-token config is shared with
+		// the still-open 1.6 send path and the FeeQuoter fee stacks with the network fee, so zeroing would
+		// remove the token premium from 1.6 senders.
 		fallbacks = onRampAdapter.GetDefaultTokenTransferFeeConfig(src, dst)
 		e.Logger.Infof("Token transfer fee config for src %d, dst %d, and token %s is not set on-chain; using OnRamp-version defaults: %+v", src, dst, cfg.Address, fallbacks)
 	}
 
+	// An explicit disable carries no values of its own: the adapter substitutes
+	// valid defaults, so skip when the token is already disabled on-chain.
 	resolved := cfg.FeeArgs.Resolve(fallbacks)
+	if !resolved.IsEnabled && !onchainCfg.IsEnabled {
+		e.Logger.Infof("Token transfer fee config for src %d, dst %d, and token %s is already disabled on-chain; skipping update", src, dst, cfg.Address)
+		return nil, false, nil
+	}
 	if *resolved == onchainCfg {
 		e.Logger.Infof("Token transfer fee config for src %d, dst %d, and token %s already matches on-chain config; skipping update", src, dst, cfg.Address)
 		return nil, false, nil

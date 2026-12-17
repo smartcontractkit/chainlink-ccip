@@ -48,6 +48,18 @@ func TestValidateExecutorPoolCoverage(t *testing.T) {
 			chains: []uint64{chainA, chainB},
 		},
 		{
+			name: "Success - source-only lane chain needs no destination executors",
+			pools: map[string]offchain.ExecutorPoolConfig{
+				"default": {
+					ChainConfigs: map[string]offchain.ChainExecutorPoolConfig{
+						strconv.FormatUint(chainA, 10): {NOPAliases: []string{"nop-1"}},
+					},
+					SourceOnlyChains: []string{strconv.FormatUint(chainB, 10)},
+				},
+			},
+			chains: []uint64{chainA, chainB},
+		},
+		{
 			name:   "Success - topology declares no executor pools",
 			pools:  nil,
 			chains: []uint64{chainA, chainB},

@@ -3,6 +3,8 @@ package adapters
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/rpc"
@@ -283,7 +285,8 @@ func (a *FeesAdapter) ApplyDestChainConfigUpdates(ds datastore.DataStore, feeRef
 			}
 
 			var res sequences.OnChainOutput
-			for dst, cfg := range input.Settings {
+			for _, dst := range slices.Sorted(maps.Keys(input.Settings)) {
+				cfg := input.Settings[dst]
 				report, err := operations.ExecuteOperation(b, fqops.ConnectChains, chain, fqops.ConnectChainsParams{
 					FeeQuoter:           fqAddr,
 					OffRamp:             solana.PublicKeyFromBytes(offRampAddr),

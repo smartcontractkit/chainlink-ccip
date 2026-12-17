@@ -22,6 +22,11 @@ import (
     _ "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v2_0_0/adapters"
 
     // Solana v1
+    //
+    // NOTE: these imports no longer register the Solana family-keyed resolvers (token ref resolver, TAR
+    // manager, fee resolver, address normalizer). Their canonical implementations live in
+    // chainlink-ccip-solana; a consumer that needs the v1.6 ones registers them explicitly. Duplicate
+    // token-ref, fee, and address-normalizer registrations for the same family now panic.
     _ "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_0_0/adapters"
     _ "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/sequences"
     _ "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/v1_6_0/adapters"
@@ -205,6 +210,7 @@ Constructors and inputs. Follow the source link for the config type. Each config
 | Disable lane | `lanes.DisableLane(laneReg, mcmsReg)` | Disable both directions ([disable_lane.go](../lanes/disable_lane.go)) |
 | PingPong | `lanes.ConfigurePingPongForLanes(e, reg, version, sel, remotes)` | Helper function (not a changeset) |
 | Token expansion | `tokens.TokenExpansion()` | Deploy token + pool, configure remotes, hand ownership to timelock ([token_expansion.go](../tokens/token_expansion.go)) |
+| Deploy multi-token pools | `tokens.DeployMultiTokenPools(mttpReg, mcmsReg)` | Deploy the MTTP policy stores, PoolConfigManager, and pool; authorize the manager on its stores. Does not register tokens or configure lanes ([deploy_multi_token_pool.go](../tokens/deploy_multi_token_pool.go)) |
 | Configure tokens for transfers | `tokens.ConfigureTokensForTransfers(tokReg, mcmsReg)` | Register and configure existing pools. Can auto-migrate from an active legacy pool ([configure_tokens_for_transfers.go](../tokens/configure_tokens_for_transfers.go)) |
 | Configure token pool | `tokens.ConfigureTokenPool()` | Pool-level settings: fees, finality, router/admins ([configure_token_pool.go](../tokens/configure_token_pool.go)) |
 | Manual registration | `tokens.ManualRegistration()` | Register a customer-deployed token ([manual_registration.go](../tokens/manual_registration.go)) |

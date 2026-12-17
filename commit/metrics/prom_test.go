@@ -35,6 +35,7 @@ func Test_TrackingTokenPrices(t *testing.T) {
 	tokenPricesProcessor := "tokenprices"
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	reporter, err := NewPromReporter(logger.Test(t), selector, *bhClient)
 	require.NoError(t, err)
 
@@ -145,6 +146,7 @@ func Test_TrackingChainFees(t *testing.T) {
 	chainFeeProcessor := "chainfee"
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	reporter, err := NewPromReporter(logger.Test(t), selector, *bhClient)
 	require.NoError(t, err)
 
@@ -261,6 +263,7 @@ func Test_MerkleRoots(t *testing.T) {
 	processor := "merkleroot"
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	reporter, err := NewPromReporter(logger.Test(t), selector, *bhClient)
 	require.NoError(t, err)
 
@@ -399,6 +402,7 @@ func Test_MerkleRoots(t *testing.T) {
 func Test_LatencyAndErrors(t *testing.T) {
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	reporter, err := NewPromReporter(logger.Test(t), selector, *bhClient)
 	require.NoError(t, err)
 
@@ -451,6 +455,7 @@ func Test_SequenceNumbers(t *testing.T) {
 	selector3 := cciptypes.ChainSelector(909606746561742123)
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	tt := []struct {
 		name   string
 		obs    committypes.Observation
@@ -585,6 +590,7 @@ func Test_SequenceNumbers(t *testing.T) {
 func Test_TrackLooppProviderSupported(t *testing.T) {
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	reporter, err := NewPromReporter(logger.Test(t), selector, *bhClient)
 	require.NoError(t, err)
 

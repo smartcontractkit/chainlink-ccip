@@ -183,10 +183,11 @@ func adapterForChain(registry *adapters.ChainFamilyRegistry, chainSelector uint6
 }
 
 // validateExecutorPoolCoverage checks that every given chain appears in at least one
-// executor pool's chain_configs.
+// executor pool's chain_configs or source_only_chains.
 //
 // Executor pools drive the off-chain executor jobs, so a lane chain absent from every
-// pool has no executor serving it. Nothing else on the lane path reads executor pools.
+// pool has no executor serving it. Source-only chains intentionally have no destination
+// executor. Nothing else on the lane path reads executor pools.
 //
 // A topology that declares no pools at all is left alone: there is nothing to check
 // against, and environments that do not model executor pools are still valid.
@@ -198,6 +199,9 @@ func validateExecutorPoolCoverage(topology *offchain.EnvironmentTopology, chainS
 	covered := make(map[string]struct{})
 	for _, pool := range topology.ExecutorPools {
 		for chainKey := range pool.ChainConfigs {
+			covered[chainKey] = struct{}{}
+		}
+		for _, chainKey := range pool.SourceOnlyChains {
 			covered[chainKey] = struct{}{}
 		}
 	}

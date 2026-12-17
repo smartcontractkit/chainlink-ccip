@@ -28,6 +28,7 @@ const (
 func Test_TrackingTokenReadiness(t *testing.T) {
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	reporter, err := NewPromReporter(logger.Test(t), selector, *bhClient)
 	require.NoError(t, err)
 
@@ -93,6 +94,7 @@ func Test_TrackingTokenReadiness(t *testing.T) {
 func Test_TrackingObservations(t *testing.T) {
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	reporter, err := NewPromReporter(logger.Test(t), selector, *bhClient)
 	require.NoError(t, err)
 
@@ -170,6 +172,7 @@ func Test_TrackingObservations(t *testing.T) {
 func Test_TrackingOutcomes(t *testing.T) {
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	reporter, err := NewPromReporter(logger.Test(t), selector, *bhClient)
 	require.NoError(t, err)
 
@@ -279,6 +282,7 @@ func Test_SequenceNumbers(t *testing.T) {
 	selector2 := cciptypes.ChainSelector(909606746561742123)
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	tt := []struct {
 		name   string
 		obs    exectypes.Observation
@@ -423,6 +427,7 @@ func Test_SequenceNumbers(t *testing.T) {
 func Test_ExecLatency(t *testing.T) {
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	reporter, err := NewPromReporter(logger.Test(t), selector, *bhClient)
 	require.NoError(t, err)
 
@@ -465,6 +470,7 @@ func Test_ExecLatency(t *testing.T) {
 func Test_LatencyAndErrors(t *testing.T) {
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	reporter, err := NewPromReporter(logger.Test(t), selector, *bhClient)
 	require.NoError(t, err)
 
@@ -518,6 +524,7 @@ func Test_LatencyAndErrors(t *testing.T) {
 func Test_TrackLooppProviderSupported(t *testing.T) {
 	var b strings.Builder
 	bhClient, _ := beholder.NewWriterClient(&b)
+	require.NoError(t, bhClient.Start(t.Context()))
 	reporter, err := NewPromReporter(logger.Test(t), selector, *bhClient)
 	require.NoError(t, err)
 
