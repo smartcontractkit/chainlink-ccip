@@ -115,7 +115,8 @@ func TestContractTypes_Golden(t *testing.T) {
 }
 
 // The package is imported by code that also loads the mcms library, so it must not import
-// chainlink-ccip's deployment/utils or the deployments framework's deployment package.
+// chainlink-ccip/deployment (including deployment/utils) or the deployments framework's
+// deployment package. Only direct imports of the non-test files are checked.
 func TestDoesNotImportDeploymentPackages(t *testing.T) {
 	t.Parallel()
 	forbidden := []string{

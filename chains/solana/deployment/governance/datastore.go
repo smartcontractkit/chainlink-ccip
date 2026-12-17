@@ -7,6 +7,9 @@ import (
 
 // GetAddressRef returns the first ref matching the chain, type and version, and the qualifier
 // when one is given (an empty qualifier matches any). It returns an empty ref when none matches.
+//
+// It mirrors deployment/utils/datastore.GetAddressRef, which this package must not import (see the
+// package doc). TestGetAddressRefMatchesDeploymentUtils keeps the two in line.
 func GetAddressRef(
 	input []cldf_datastore.AddressRef,
 	selector uint64,

@@ -4,13 +4,16 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/Masterminds/semver/v3"
 	"github.com/gagliardetto/solana-go"
 	"github.com/gagliardetto/solana-go/programs/system"
 	"github.com/stretchr/testify/require"
 
 	common_utils "github.com/smartcontractkit/chainlink-ccip/deployment/utils"
+	datastore_utils "github.com/smartcontractkit/chainlink-ccip/deployment/utils/datastore"
 	cldf_solana "github.com/smartcontractkit/chainlink-deployments-framework/chain/solana"
 	cldf_datastore "github.com/smartcontractkit/chainlink-deployments-framework/datastore"
+	cldf_deployment "github.com/smartcontractkit/chainlink-deployments-framework/deployment"
 
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/governance"
 )
@@ -103,6 +106,43 @@ func TestGovernanceRefTypesMatchCommonUtils(t *testing.T) {
 	require.Equal(t, string(common_utils.ProposerManyChainMultisig), string(governance.ProposerManyChainMultisig))
 	require.Equal(t, string(common_utils.CancellerManyChainMultisig), string(governance.CancellerManyChainMultisig))
 	require.Equal(t, string(common_utils.BypasserManyChainMultisig), string(governance.BypasserManyChainMultisig))
+}
+
+// governance.GetAddressRef copies deployment/utils/datastore.GetAddressRef because it cannot import it.
+// Both must return the same ref for every combination of chain, type, version and qualifier.
+func TestGetAddressRefMatchesDeploymentUtils(t *testing.T) {
+	t.Parallel()
+	v160, v200 := semver.MustParse("1.6.0"), semver.MustParse("2.0.0")
+	mk := func(sel uint64, typ string, v *semver.Version, qualifier, addr string) cldf_datastore.AddressRef {
+		return cldf_datastore.AddressRef{
+			ChainSelector: sel, Type: cldf_datastore.ContractType(typ), Version: v, Qualifier: qualifier, Address: addr,
+		}
+	}
+	refs := []cldf_datastore.AddressRef{
+		mk(1, "T", v160, "a", "x1"),
+		mk(1, "T", v160, "b", "x2"),
+		mk(1, "T", v200, "a", "x3"),
+		mk(2, "T", v160, "a", "x4"),
+		mk(1, "U", v160, "", "x5"),
+		mk(1, "N", nil, "a", "x6"), // a ref without a version
+	}
+
+	found := 0
+	for _, sel := range []uint64{1, 2, 3} {
+		for _, typ := range []string{"T", "U", "N", "missing"} {
+			for _, v := range []*semver.Version{v160, v200, nil} {
+				for _, qualifier := range []string{"", "a", "b", "c"} {
+					want := datastore_utils.GetAddressRef(refs, sel, cldf_deployment.ContractType(typ), v, qualifier)
+					got := governance.GetAddressRef(refs, sel, cldf_datastore.ContractType(typ), v, qualifier)
+					require.Equal(t, want, got, "sel=%d type=%s version=%v qualifier=%q", sel, typ, v, qualifier)
+					if want.Address != "" {
+						found++
+					}
+				}
+			}
+		}
+	}
+	require.NotZero(t, found, "the cases must include real matches")
 }
 
 const goldenBatchOperation = `{"chainSelector":124615329519749607,"transactions":[{"contractType":"Router","tags":[],"to":"11111111111111111111111111111111","data":"AgAAAAUAAAAAAAAA","additionalFields":{"accounts":[{"PublicKey":"DoajfR5tK24xVw51fWcawUZWhAXD8yrBJVacc13neVQA","IsWritable":true,"IsSigner":false},{"PublicKey":"11111111111111111111111111111112","IsWritable":true,"IsSigner":false}],"value":0}},{"contractType":"Router","tags":[],"to":"11111111111111111111111111111111","data":"AgAAAAUAAAAAAAAA","additionalFields":{"accounts":[{"PublicKey":"DoajfR5tK24xVw51fWcawUZWhAXD8yrBJVacc13neVQA","IsWritable":true,"IsSigner":false},{"PublicKey":"11111111111111111111111111111112","IsWritable":true,"IsSigner":false}],"value":0}}]}`
