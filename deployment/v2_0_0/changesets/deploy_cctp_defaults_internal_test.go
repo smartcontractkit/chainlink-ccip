@@ -39,6 +39,21 @@ func TestApplyCCTPDefaults_FillsEmptyCanonicalChain(t *testing.T) {
 	require.Equal(t, config.CanonicalUSDCDecimals, got.Chains[chainSel].TokenDecimals)
 }
 
+func TestApplyCCTPDefaults_DisableCCTPV1SkipsV1Default(t *testing.T) {
+	chainSel := chain_selectors.ETHEREUM_TESTNET_SEPOLIA.Selector
+	cfg := DeployCCTPChainsConfig{
+		Chains: map[uint64]CCTPChainConfig{
+			chainSel: {USDCType: adapters.Canonical, DisableCCTPV1: true},
+		},
+	}
+
+	got := applyCCTPDefaults(emptyBlockChains, nil, cfg)
+
+	require.Empty(t, got.Chains[chainSel].TokenMessengerV1)
+	require.Equal(t, "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA", got.Chains[chainSel].TokenMessengerV2)
+	require.Equal(t, "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238", got.Chains[chainSel].USDCToken)
+}
+
 func TestApplyCCTPDefaults_ExplicitTokenDecimalsTakePrecedence(t *testing.T) {
 	chainSel := chain_selectors.ETHEREUM_TESTNET_SEPOLIA.Selector
 	cfg := DeployCCTPChainsConfig{
