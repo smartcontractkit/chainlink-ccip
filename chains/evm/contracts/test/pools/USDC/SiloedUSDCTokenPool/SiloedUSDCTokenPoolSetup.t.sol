@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {ERC20LockBox} from "../../../../pools/ERC20LockBox.sol";
-import {SiloedLockReleaseTokenPool} from "../../../../pools/SiloedLockReleaseTokenPool.sol";
+import {SiloedTokenPool} from "../../../../pools/SiloedTokenPool.sol";
 import {SiloedUSDCTokenPool} from "../../../../pools/USDC/SiloedUSDCTokenPool.sol";
 import {CrossChainToken} from "../../../../tokens/CrossChainToken.sol";
 import {USDCSetup} from "../USDCSetup.t.sol";
@@ -99,13 +99,11 @@ contract SiloedUSDCTokenPoolSetup is USDCSetup {
     lockBoxChainSelectors[1] = DEST_CHAIN_SELECTOR;
     s_lockBox.applyChainSelectorUpdates(new uint64[](0), lockBoxChainSelectors);
 
-    SiloedLockReleaseTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedLockReleaseTokenPool.LockBoxConfig[](2);
-    lockBoxes[0] = SiloedLockReleaseTokenPool.LockBoxConfig({
-      remoteChainSelector: SOURCE_CHAIN_SELECTOR, lockBox: address(s_sourceLockBox)
-    });
-    lockBoxes[1] = SiloedLockReleaseTokenPool.LockBoxConfig({
-      remoteChainSelector: DEST_CHAIN_SELECTOR, lockBox: address(s_destLockBox)
-    });
+    SiloedTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedTokenPool.LockBoxConfig[](2);
+    lockBoxes[0] =
+      SiloedTokenPool.LockBoxConfig({remoteChainSelector: SOURCE_CHAIN_SELECTOR, lockBox: address(s_sourceLockBox)});
+    lockBoxes[1] =
+      SiloedTokenPool.LockBoxConfig({remoteChainSelector: DEST_CHAIN_SELECTOR, lockBox: address(s_destLockBox)});
     s_usdcTokenPool.configureLockBoxes(lockBoxes);
     s_usdcTokenPoolTransferLiquidity.configureLockBoxes(lockBoxes);
   }

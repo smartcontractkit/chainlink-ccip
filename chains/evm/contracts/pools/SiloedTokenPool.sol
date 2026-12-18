@@ -12,12 +12,12 @@ import {EnumerableMap} from "@openzeppelin/contracts@5.3.0/utils/structs/Enumera
 
 /// @notice A variation on Lock Release token pools where liquidity is shared among some chains, and stored independently
 /// for others. Chains which do not share liquidity are known as siloed chains.
-contract SiloedLockReleaseTokenPool is TokenPool, ITypeAndVersion {
+contract SiloedTokenPool is TokenPool, ITypeAndVersion {
   using SafeERC20 for IERC20;
   using EnumerableMap for EnumerableMap.UintToAddressMap;
 
   function typeAndVersion() external pure virtual override returns (string memory) {
-    return "SiloedLockReleaseTokenPool 2.0.0";
+    return "SiloedTokenPool 2.0.0";
   }
 
   error LockBoxNotConfigured(uint64 remoteChainSelector);

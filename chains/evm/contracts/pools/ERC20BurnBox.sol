@@ -8,7 +8,7 @@ import {ERC20LockBox} from "./ERC20LockBox.sol";
 /// @title ERC20 Burn Box
 /// @notice Lockbox variant that burns liquidity on deposit and mints it back on withdrawal.
 /// @dev Reuses ERC20LockBox's token, allowlist and validation logic; only the deposit/withdraw mechanism
-/// differs. Because it still conforms to ILockBox, a SiloedLockReleaseTokenPool (or LockReleaseTokenPool)
+/// differs. Because it still conforms to ILockBox, a SiloedTokenPool (or LockReleaseTokenPool)
 /// can be pointed at it without any change, letting each silo use whatever liquidity mechanism it wants.
 /// @dev The supported token must grant this contract the minter and burner roles.
 contract ERC20BurnBox is ERC20LockBox {

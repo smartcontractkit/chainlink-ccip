@@ -5,7 +5,7 @@ import {IBurnMintERC20} from "../../interfaces/IBurnMintERC20.sol";
 import {ILockBox} from "../../interfaces/ILockBox.sol";
 
 import {Pool} from "../../libraries/Pool.sol";
-import {SiloedLockReleaseTokenPool} from "../SiloedLockReleaseTokenPool.sol";
+import {SiloedTokenPool} from "../SiloedTokenPool.sol";
 import {AuthorizedCallers} from "@chainlink/contracts/src/v0.8/shared/access/AuthorizedCallers.sol";
 
 import {IERC20} from "@openzeppelin/contracts@5.3.0/token/ERC20/IERC20.sol";
@@ -15,12 +15,12 @@ import {EnumerableSet} from "@openzeppelin/contracts@5.3.0/utils/structs/Enumera
 /// @notice A token pool for USDC which inherits the Siloed token functionality while adding the CCTP migration functionality.
 /// @dev The CCTP migration functions have been previously audited. The code has been moved from its own contract
 /// to this, to maximize simplicity. The only difference is that custom balance tracking
-/// has been removed and instead is now inherited from the SiloedLockReleaseTokenPool.
+/// has been removed and instead is now inherited from the SiloedTokenPool.
 /// @dev All chains should be siloed, otherwise the chain will not be
 /// able to migrate to CCTP in the future, due to the inability to manage the token
 /// balances under CCTP accounting rules defined at:
 /// https://github.com/circlefin/stablecoin-evm/blob/master/doc/bridged_USDC_standard.md
-contract SiloedUSDCTokenPool is SiloedLockReleaseTokenPool, AuthorizedCallers {
+contract SiloedUSDCTokenPool is SiloedTokenPool, AuthorizedCallers {
   using EnumerableMap for EnumerableMap.UintToAddressMap;
   using EnumerableSet for EnumerableSet.UintSet;
 
@@ -69,7 +69,7 @@ contract SiloedUSDCTokenPool is SiloedLockReleaseTokenPool, AuthorizedCallers {
     address rmnProxy,
     address router
   )
-    SiloedLockReleaseTokenPool(token, localTokenDecimals, advancedPoolHooks, rmnProxy, router)
+    SiloedTokenPool(token, localTokenDecimals, advancedPoolHooks, rmnProxy, router)
     AuthorizedCallers(new address[](0))
   {}
 

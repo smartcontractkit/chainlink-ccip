@@ -3,21 +3,21 @@ pragma solidity ^0.8.24;
 
 import {Pool} from "../../../libraries/Pool.sol";
 import {ERC20BurnBox} from "../../../pools/ERC20BurnBox.sol";
-import {SiloedLockReleaseTokenPool} from "../../../pools/SiloedLockReleaseTokenPool.sol";
+import {SiloedTokenPool} from "../../../pools/SiloedTokenPool.sol";
 import {TokenPool} from "../../../pools/TokenPool.sol";
 import {BaseERC20} from "../../../tokens/BaseERC20.sol";
 import {CrossChainToken} from "../../../tokens/CrossChainToken.sol";
 import {BaseTest} from "../../BaseTest.t.sol";
 import {AuthorizedCallers} from "@chainlink/contracts/src/v0.8/shared/access/AuthorizedCallers.sol";
 
-/// @notice Verifies that a SiloedLockReleaseTokenPool can be pointed at an ERC20BurnBox and run on
+/// @notice Verifies that a SiloedTokenPool can be pointed at an ERC20BurnBox and run on
 /// the burn/mint mechanism without any change to the pool itself.
 contract ERC20BurnBox_siloedLockReleaseTokenPool is BaseTest {
   uint256 internal constant AMOUNT = 10e18;
 
   CrossChainToken internal s_token;
   ERC20BurnBox internal s_burnBox;
-  SiloedLockReleaseTokenPool internal s_pool;
+  SiloedTokenPool internal s_pool;
 
   address internal s_allowedOnRamp = address(123);
   address internal s_allowedOffRamp = address(234);
@@ -45,7 +45,7 @@ contract ERC20BurnBox_siloedLockReleaseTokenPool is BaseTest {
     // Grant OWNER the minter role so tests can seed pool liquidity.
     s_token.grantRole(s_token.MINTER_ROLE(), OWNER);
 
-    s_pool = new SiloedLockReleaseTokenPool(
+    s_pool = new SiloedTokenPool(
       s_token, DEFAULT_TOKEN_DECIMALS, address(0), address(s_mockRMNRemote), address(s_sourceRouter)
     );
 
@@ -60,9 +60,9 @@ contract ERC20BurnBox_siloedLockReleaseTokenPool is BaseTest {
     chainSelectorsToAdd[0] = DEST_CHAIN_SELECTOR;
     s_burnBox.applyChainSelectorUpdates(new uint64[](0), chainSelectorsToAdd);
 
-    SiloedLockReleaseTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedLockReleaseTokenPool.LockBoxConfig[](1);
+    SiloedTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedTokenPool.LockBoxConfig[](1);
     lockBoxes[0] =
-      SiloedLockReleaseTokenPool.LockBoxConfig({remoteChainSelector: DEST_CHAIN_SELECTOR, lockBox: address(s_burnBox)});
+      SiloedTokenPool.LockBoxConfig({remoteChainSelector: DEST_CHAIN_SELECTOR, lockBox: address(s_burnBox)});
     s_pool.configureLockBoxes(lockBoxes);
 
     bytes[] memory remotePoolAddresses = new bytes[](1);
