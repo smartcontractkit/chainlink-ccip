@@ -146,6 +146,10 @@ var RevokeTokenAdminRole = cldf_ops.NewSequence(
 			// Legacy behavior: target the configured timelock; the later "does the target hold the
 			// role" check skips when it doesn't.
 			revokeAddress = timelockAddress
+		case input.TimelockAddress != "":
+			// A timelock address was resolved but is the zero address: reject rather than falling
+			// through to the deployer, which could strip the token's last admin.
+			return sequences.OnChainOutput{}, fmt.Errorf("timelock address %q resolved to the zero address on chain %d", input.TimelockAddress, input.ChainSelector)
 		default:
 			revokeAddress = chain.DeployerKey.From
 		}
@@ -162,6 +166,20 @@ var RevokeTokenAdminRole = cldf_ops.NewSequence(
 		// is granted to the fallback address (if applicable) and we proceed with revoking the
 		// admin role from the revoke address. The fallback address is an extra safety measure
 		// that ensures there's at least one account with the admin role on the token contract.
+		// If the target does not hold the burn/mint admin role there is nothing to revoke, so return
+		// before the fallback logic: starting an ownership handover with no accompanying revocation
+		// would be a surprising side effect (e.g. re-running a completed revocation). This only
+		// applies to tokens whose revocable role is separate from DEFAULT_ADMIN_ROLE; for every other
+		// token type the fallback grant below must still run (documented behavior).
+		revokeAccountHoldsBurnMintAdminRole, err := tokenImpl.HasBurnMintAdminRole(b, chain, tokenAddress, revokeAddress)
+		if err != nil {
+			return sequences.OnChainOutput{}, fmt.Errorf("failed to check burn mint admin role for %s on token %s: %w", revokeAddress.Hex(), tokenAddress.Hex(), err)
+		}
+		if !revokeAccountHoldsBurnMintAdminRole && caps.SupportsRevokeBurnMintAdminRole {
+			b.Logger.Infof("admin %s does not hold the burn mint admin role on token %s on chain %d; nothing to revoke", revokeAddress.Hex(), tokenAddress.Hex(), input.ChainSelector)
+			return sequences.OnChainOutput{}, nil
+		}
+
 		var writes []evm_contract.WriteOutput
 		switch {
 		case caps.SupportsRevokeBurnMintAdminRole:
@@ -214,12 +232,6 @@ var RevokeTokenAdminRole = cldf_ops.NewSequence(
 			b.Logger.Warnf("no fallback address provided or fallback address is the same as revoke address for token %s on chain %d; skipping grant operation and proceeding directly to revoke (this can be dangerous if the revoke address is the only account with admin role on the token)", tokenAddress.Hex(), input.ChainSelector)
 		}
 
-		// If the account that we want to revoke the role from does NOT hold the burn/mint admin
-		// role then we skip the revocation to save gas and avoid unnecessary transactions.
-		revokeAccountHoldsBurnMintAdminRole, err := tokenImpl.HasBurnMintAdminRole(b, chain, tokenAddress, revokeAddress)
-		if err != nil {
-			return sequences.OnChainOutput{}, fmt.Errorf("failed to check burn mint admin role for %s on token %s: %w", revokeAddress.Hex(), tokenAddress.Hex(), err)
-		}
 		if revokeAccountHoldsBurnMintAdminRole {
 			if output, err := tokenImpl.RevokeBurnMintAdminRole(b, chain, tokenAddress, revokeAddress); err != nil {
 				return sequences.OnChainOutput{}, fmt.Errorf("failed to revoke burn mint admin role from %s on token %s: %w", revokeAddress.Hex(), tokenAddress.Hex(), err)

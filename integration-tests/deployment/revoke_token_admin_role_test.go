@@ -437,6 +437,65 @@ func TestRevokeTokenAdminRoleSoleDeployerAdmin(t *testing.T) {
 	require.True(t, hasRole)
 }
 
+// TestRevokeTokenAdminRoleFallbackGrantWhenTargetLacksRole guards the documented behavior for
+// token types whose revocable role is DEFAULT_ADMIN_ROLE: when the revoke target holds no role, the
+// revoke is skipped but the FallbackAddress is still granted the admin role.
+func TestRevokeTokenAdminRoleFallbackGrantWhenTargetLacksRole(t *testing.T) {
+	selector := chainsel.TEST_90000001.Selector
+	env, err := environment.New(t.Context(),
+		environment.WithEVMSimulatedWithConfig(t,
+			[]uint64{selector},
+			onchain.EVMSimLoaderConfig{NumAdditionalAccounts: 1},
+		),
+	)
+	require.NoError(t, err)
+
+	chain, ok := env.BlockChains.EVMChains()[selector]
+	require.True(t, ok)
+	require.NotEmpty(t, chain.Users)
+	customer := chain.Users[0].From
+
+	SeedUltraFastCurseMCMS(t, env)
+	output, err := deployapi.DeployContracts(deployapi.GetRegistry()).Apply(*env,
+		deployapi.ContractDeploymentConfig{
+			MCMS: mcms.Input{},
+			Chains: map[uint64]deployapi.ContractDeploymentConfigPerChain{
+				selector: NewDefaultDeploymentConfigForEVM(cciputils.Version_1_6_0),
+			},
+		},
+	)
+	require.NoError(t, err)
+	MergeAddresses(t, env, output.DataStore)
+
+	// Deploy a plain BurnMintERC20 whose deployer is the sole admin, then add a CLL timelock that
+	// holds no role on the token.
+	token := DeployBurnMintTokenEVM(t, env, selector, "")
+	DeployMCMS(t, env, selector, []string{cciputils.CLLQualifier})
+
+	mcmsReader, ok := changesets.GetRegistry().GetMCMSReader(chainsel.FamilyEVM)
+	require.True(t, ok)
+	timelockRef, err := mcmsReader.GetTimelockRef(*env, selector, mcms.Input{Qualifier: cciputils.CLLQualifier})
+	require.NoError(t, err)
+	timelockAddress := common.HexToAddress(timelockRef.Address)
+
+	defaultAdminRole, err := token.DEFAULTADMINROLE(&bind.CallOpts{Context: t.Context()})
+	require.NoError(t, err)
+
+	// The empty AdminAddress resolves to the timelock (configured), which holds no admin role, so
+	// the revoke is skipped - but the fallback must still be granted the admin role.
+	hasRole, err := token.HasRole(&bind.CallOpts{Context: t.Context()}, defaultAdminRole, timelockAddress)
+	require.NoError(t, err)
+	require.False(t, hasRole)
+
+	revokeOutput, err := revokeTokenAdminRoleForTest(t, env, selector, token.Address().Hex(), "", customer.Hex())
+	require.NoError(t, err)
+	testhelpers.ProcessTimelockProposals(t, *env, revokeOutput.MCMSTimelockProposals, false)
+
+	hasRole, err = token.HasRole(&bind.CallOpts{Context: t.Context()}, defaultAdminRole, customer)
+	require.NoError(t, err)
+	require.True(t, hasRole)
+}
+
 func revokeTokenAdminRoleForTest(t *testing.T,
 	env *cldf_deployment.Environment,
 	chainSelector uint64,

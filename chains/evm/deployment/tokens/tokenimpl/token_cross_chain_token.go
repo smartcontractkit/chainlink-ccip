@@ -72,6 +72,7 @@ func (tokenCrossChainToken) HasBurnMintAdminRole(b operations.Bundle, chain evm.
 				To:   user,
 			},
 		},
+		operations.WithForceExecute[contract.FunctionInput[cross_chain_token.RoleAssignment], evm.Chain](),
 		operations.WithRetryConfig(getRetryConfig[cross_chain_token.RoleAssignment](b, chain, token.Hex())),
 	)
 	if err != nil {
@@ -94,6 +95,7 @@ func (tokenCrossChainToken) HasAdminRole(b operations.Bundle, chain evm.Chain, t
 				To:   user,
 			},
 		},
+		operations.WithForceExecute[contract.FunctionInput[cross_chain_token.RoleAssignment], evm.Chain](),
 		operations.WithRetryConfig(getRetryConfig[cross_chain_token.RoleAssignment](b, chain, token.Hex())),
 	)
 	if err != nil {
@@ -186,6 +188,7 @@ func (tokenCrossChainToken) PendingAdminRoleTarget(b operations.Bundle, chain ev
 			Address:       token,
 			Args:          struct{}{},
 		},
+		operations.WithForceExecute[contract.FunctionInput[struct{}], evm.Chain](),
 		operations.WithRetryConfig(getRetryConfig[struct{}](b, chain, token.Hex())),
 	)
 	if err != nil {
