@@ -34,6 +34,7 @@ package ccip
 //go:generate go run ./wrap ccip LockReleaseTokenPool lock_release_token_pool
 //go:generate go run ./wrap ccip SiloedTokenPool siloed_token_pool
 //go:generate go run ./wrap ccip ERC20LockBox erc20_lock_box
+//go:generate go run ./wrap ccip ERC20BurnBox erc20_burn_box
 //go:generate go run ./wrap ccip USDCTokenPoolProxy usdc_token_pool_proxy
 //go:generate go run ./wrap ccip CCTPThroughCCVTokenPool cctp_through_ccv_token_pool
 //go:generate go run ./wrap ccip CCTPMessageTransmitterProxy cctp_message_transmitter_proxy

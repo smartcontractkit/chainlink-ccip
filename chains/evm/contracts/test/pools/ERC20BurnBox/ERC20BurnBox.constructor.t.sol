@@ -21,6 +21,6 @@ contract ERC20BurnBox_constructor is Test {
 
   function test_typeAndVersion() public {
     ERC20BurnBox box = new ERC20BurnBox(makeAddr("TOKEN"));
-    assertEq(box.typeAndVersion(), "ERC20BurnBox 2.0.0");
+    assertEq(box.typeAndVersion(), "ERC20BurnBox 2.2.0");
   }
 }

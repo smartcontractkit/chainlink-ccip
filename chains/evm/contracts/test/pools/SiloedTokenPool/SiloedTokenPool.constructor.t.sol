@@ -29,6 +29,6 @@ contract SiloedTokenPool_constructor is BaseTest {
     );
 
     assertEq(address(pool.getToken()), address(token));
-    assertEq(pool.typeAndVersion(), "SiloedTokenPool 2.0.0");
+    assertEq(pool.typeAndVersion(), "SiloedTokenPool 2.2.0");
   }
 }

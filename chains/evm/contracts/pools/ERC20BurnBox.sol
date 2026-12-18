@@ -13,7 +13,7 @@ import {ERC20LockBox} from "./ERC20LockBox.sol";
 /// @dev The supported token must grant this contract the minter and burner roles.
 contract ERC20BurnBox is ERC20LockBox {
   function typeAndVersion() external pure override returns (string memory) {
-    return "ERC20BurnBox 2.0.0";
+    return "ERC20BurnBox 2.2.0";
   }
 
   constructor(

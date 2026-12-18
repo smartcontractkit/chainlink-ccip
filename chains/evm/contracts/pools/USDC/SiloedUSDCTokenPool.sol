@@ -75,7 +75,7 @@ contract SiloedUSDCTokenPool is SiloedTokenPool, AuthorizedCallers {
 
   /// @dev Using a function because constant state variables cannot be overridden by child contracts.
   function typeAndVersion() external pure virtual override returns (string memory) {
-    return "SiloedUSDCTokenPool 2.0.0";
+    return "SiloedUSDCTokenPool 2.2.0";
   }
 
   /// @notice Configure lockboxes.

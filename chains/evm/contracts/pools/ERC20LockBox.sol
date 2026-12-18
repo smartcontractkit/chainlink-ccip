@@ -19,7 +19,7 @@ contract ERC20LockBox is ITypeAndVersion, ILockBox, AuthorizedCallers {
   using EnumerableSet for EnumerableSet.UintSet;
 
   function typeAndVersion() external pure virtual override returns (string memory) {
-    return "ERC20LockBox 2.0.0";
+    return "ERC20LockBox 2.2.0";
   }
 
   error ChainSelectorAlreadyAllowed(uint64 remoteChainSelector);

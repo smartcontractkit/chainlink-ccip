@@ -17,7 +17,7 @@ contract SiloedTokenPool is TokenPool, ITypeAndVersion {
   using EnumerableMap for EnumerableMap.UintToAddressMap;
 
   function typeAndVersion() external pure virtual override returns (string memory) {
-    return "SiloedTokenPool 2.0.0";
+    return "SiloedTokenPool 2.2.0";
   }
 
   error LockBoxNotConfigured(uint64 remoteChainSelector);
