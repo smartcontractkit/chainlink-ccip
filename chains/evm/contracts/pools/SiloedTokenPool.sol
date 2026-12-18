@@ -10,8 +10,8 @@ import {IERC20} from "@openzeppelin/contracts@5.3.0/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts@5.3.0/token/ERC20/utils/SafeERC20.sol";
 import {EnumerableMap} from "@openzeppelin/contracts@5.3.0/utils/structs/EnumerableMap.sol";
 
-/// @notice A variation on Lock Release token pools where liquidity is shared among some chains, and stored independently
-/// for others. Chains which do not share liquidity are known as siloed chains.
+/// @notice A variation on token pools where liquidity is shared among some chains, and stored independently
+/// for others.
 contract SiloedTokenPool is TokenPool, ITypeAndVersion {
   using SafeERC20 for IERC20;
   using EnumerableMap for EnumerableMap.UintToAddressMap;
@@ -28,7 +28,8 @@ contract SiloedTokenPool is TokenPool, ITypeAndVersion {
   }
 
   /// @notice Lock boxes keyed by chain selector.
-  /// @dev We can have a many-to-one mapping of remote chain selectors to lock boxes. This allows for chains to share or isolate liquidity.
+  /// @dev We can have a many-to-one mapping of remote chain selectors to lock boxes. This allows for chains to share or
+  /// isolate liquidity.
   EnumerableMap.UintToAddressMap internal s_lockBoxes;
 
   constructor(
