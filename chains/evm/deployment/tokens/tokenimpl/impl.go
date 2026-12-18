@@ -32,10 +32,20 @@ type CapabilitySet struct {
 	// beginDefaultAdminTransfer + acceptDefaultAdminTransfer, the latter requiring the
 	// *new* admin's own signature). Callers that otherwise assume grant-then-revoke
 	// completes synchronously (e.g. EVMPoolAdapter.TidyTokenRoles) must consult this
-	// flag and use AcceptAdminRole instead of RevokeAdminRole; RevokeAdminRole has no
-	// faithful equivalent for these tokens and should not be called at all. Only
-	// meaningful when SupportsAdminRole is true.
+	// flag and use AcceptAdminRole instead of RevokeAdminRole. For tokens whose revocable
+	// role is separate from DEFAULT_ADMIN_ROLE, the equivalent is RevokeBurnMintAdminRole
+	// (see SupportsRevokeBurnMintAdminRole). Only meaningful when SupportsAdminRole is true.
 	UsesAsyncRoleManagement bool
+
+	// SupportsRevokeBurnMintAdminRole is true when RevokeBurnMintAdminRole revokes a
+	// role that is separate from the async default-admin role. Only meaningful when
+	// UsesAsyncRoleManagement is true: for those tokens the burn/mint admin role is a
+	// distinct, synchronously revocable role (e.g. BURN_MINT_ADMIN_ROLE) rather than
+	// DEFAULT_ADMIN_ROLE, which cannot be revoked. Callers that reject async tokens
+	// outright (e.g. the EVM revoke-token-admin-role sequence) consult this flag to
+	// allow the revocation. False for tokens whose only admin role is the async
+	// default admin (e.g. BurnMintERC20Transparent).
+	SupportsRevokeBurnMintAdminRole bool
 
 	// SupportsCCIPAdmin is true when the token has a token-level CCIP admin;
 	// SetCCIPAdmin must emit the write that updates it.
@@ -58,10 +68,21 @@ type Token interface {
 	// role from user. Callers should consult SupportsAdminRole first.
 	RevokeAdminRole(b cldf_ops.Bundle, chain evm.Chain, token, user common.Address) ([]contract.WriteOutput, error)
 
+	// RevokeBurnMintAdminRole revokes the role that authorizes granting the pool
+	// MINTER/BURNER roles (see HasBurnMintAdminRole). For most tokens this is the same
+	// role as RevokeAdminRole. Callers should consult SupportsAdminRole first.
+	RevokeBurnMintAdminRole(b cldf_ops.Bundle, chain evm.Chain, token, user common.Address) ([]contract.WriteOutput, error)
+
 	// HasAdminRole checks whether user has the default-admin or contract-specific
 	// admin role. Returns an error for token types whose Capabilities.SupportsAdminRole
 	// is false; callers should consult that flag first.
 	HasAdminRole(b cldf_ops.Bundle, chain evm.Chain, token, user common.Address) (bool, error)
+
+	// HasBurnMintAdminRole checks whether user holds the role that authorizes granting
+	// the pool MINTER/BURNER roles. For most tokens this is DEFAULT_ADMIN_ROLE, so
+	// implementations delegate to HasAdminRole. Tokens that separate it (e.g.
+	// CrossChainToken's BURN_MINT_ADMIN_ROLE) check that role instead.
+	HasBurnMintAdminRole(b cldf_ops.Bundle, chain evm.Chain, token, user common.Address) (bool, error)
 
 	// GrantAdminRole grants the default-admin or contract-specific admin role to
 	// user. For UsesAsyncRoleManagement tokens, this only begins the transfer -

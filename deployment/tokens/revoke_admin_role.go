@@ -33,12 +33,16 @@ type RevokeTokenAdminRoleConfig struct {
 
 	// AdminAddress is the address that currently has the admin role
 	// on the token and from which the role will be revoked. If this
-	// is empty, then the changeset will fallback to revoking access
-	// from timelock. If timelock is not deployed on the chain, then
-	// the changeset will fallback to the deployer key. If the final
-	// account does not have admin role, then this changeset becomes
-	// a no-op, though other configured actions (such as granting an
-	// admin role to FallbackAddress) may still be performed.
+	// is *empty*, the chain adapter resolves the target: for tokens
+	// with a *distinct* burn/mint admin role we check if either the
+	// timelock/deployer holds it; otherwise the configured timelock
+	// falling back to the deployer when none is configured - if the
+	// resolved account does not have the admin role, this changeset
+	// becomes a no-op. For most token types some configured actions
+	// (e.g. granting the admin role to a FallbackAddress) may still
+	// be performed; for tokens with a distinct burn/mint admin role
+	// the sequence returns before the fallback code so nothing else
+	// runs.
 	AdminAddress string `yaml:"adminAddress,omitempty" json:"adminAddress,omitempty"`
 
 	// FallbackAddress is a defensive input that prevents the token
@@ -52,6 +56,15 @@ type RevokeTokenAdminRoleConfig struct {
 	// performed. It's strongly recommended to use this field as it
 	// can help avoid scenarios where the token contract is left in
 	// a state with no admins.
+	//
+	// For tokens that have a *distinct* burn/mint admin role - the
+	// `FallbackAddress` will initiate a pending DEFAULT_ADMIN_ROLE
+	// transfer; accepting it removes the current owner. This is an
+	// ownership handover and not the additive safety net described
+	// above. The transfer is *not* started if the fallback already
+	// holds DEFAULT_ADMIN_ROLE *or* if another transfer is already
+	// pending (it is never overwritten; use GrantTokenAdminRole to
+	// retarget it).
 	FallbackAddress string `yaml:"fallbackAddress,omitempty" json:"fallbackAddress,omitempty"`
 }
 
@@ -158,19 +171,13 @@ func revokeTokenAdminRoleApply(tokenRegistry *TokenAdapterRegistry, mcmsRegistry
 				}
 			}
 
-			adminAddress := revocation.AdminAddress
-			if adminAddress == "" {
-				adminAddress = timelockAddress
-			}
-			if adminAddress == "" {
-				e.Logger.Warnf("admin address not provided for revocation[%d] on chain selector %d, and timelock address could not be resolved. This changeset will attempt to fall back to the deployer key.", i, selector)
-			}
-
+			// AdminAddress is left as provided. When empty, the chain adapter resolves the target
+			// (see the AdminAddress field doc).
 			report, err := cldf_ops.ExecuteSequence(e.OperationsBundle, roleAdapter.RevokeTokenAdminRole(), e.BlockChains, RevokeTokenAdminRoleSequenceInput{
 				ChainSelector:   revocation.ChainSelector,
 				FallbackAddress: revocation.FallbackAddress,
 				TimelockAddress: timelockAddress,
-				AdminAddress:    adminAddress,
+				AdminAddress:    revocation.AdminAddress,
 				TokenRef:        tokenRef,
 			})
 			if err != nil {

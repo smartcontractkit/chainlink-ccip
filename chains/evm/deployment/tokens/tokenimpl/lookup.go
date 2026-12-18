@@ -5,6 +5,7 @@ import (
 	bnmERC20PausableFreezableTransparent "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/operations/burn_mint_erc20_pausable_freezable_transparent"
 	bnmERC20Transparent "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/operations/burn_mint_erc20_transparent"
 	dripV1_0_0 "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/operations/burn_mint_erc20_with_drip"
+	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/operations/cross_chain_token"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/operations/erc20"
 	"github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_0_0/operations/tip20"
 	dripV1_5_0 "github.com/smartcontractkit/chainlink-ccip/chains/evm/deployment/v1_5_0/operations/burn_mint_erc20_with_drip"
@@ -15,6 +16,7 @@ import (
 var tokenImpls = map[deployment.ContractType]Token{
 	dripV1_5_0.ContractType:                           tokenBurnMintERC20WithDripV1_5_0{},
 	dripV1_0_0.ContractType:                           tokenBurnMintERC20WithDripV1_0_0{},
+	cross_chain_token.ContractType:                    tokenCrossChainToken{},
 	utils.ERC677TokenHelper:                           tokenBurnMintERC677{},
 	utils.BurnMintToken:                               tokenBurnMintERC677{},
 	utils.LinkToken:                                   tokenBurnMintERC677{},

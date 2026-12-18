@@ -620,7 +620,7 @@ func (a *EVMPoolAdapter) TidyTokenPoolRoles(
 			}
 			if !canAdmin {
 				b.Logger.Warnf(
-					"neither deployer (%s) nor CLL timelock holds the admin role on token %q (type %q) on chain %d; skipping pool mint/burn role grant for pool %q — the external token admin must grant it after deploy",
+					"neither deployer (%s) nor CLL timelock holds the role that authorizes pool mint/burn grants on token %q (type %q) on chain %d; skipping the mint/burn grant for pool %q — the token admin (the DEFAULT_ADMIN_ROLE holder) must grant the pool's mint/burn roles, or re-grant the burn/mint admin role, after deploy",
 					chain.DeployerKey.From.Hex(), tokenAddr.Hex(), tokenImpl.ContractType().String(), input.ChainSelector, poolAddr.Hex(),
 				)
 				return nil, nil
@@ -750,12 +750,13 @@ func (a *EVMPoolAdapter) TidyTokenRoles(
 	return append(grantWrites, revokeWrites...), nil
 }
 
-// canAdministerTokenRoles reports whether CLD can actually execute role changes on
+// canAdministerTokenRoles reports whether CLD can actually execute pool role grants on
 // the token: either the deployer EOA (direct execution) or the CLL timelock (MCMS
-// execution) currently holds the token admin role. When neither does (e.g. a
-// 3rd-party-administered TIP-20 whose DEFAULT_ADMIN is held by the token issuer),
-// any grant/revoke writes we emit would revert on-chain, so callers must skip
-// emitting them. Only call when tokenImpl.Capabilities().SupportsAdminRole is true.
+// execution) currently holds the burn/mint admin role (the role that authorizes
+// GrantPoolRoles). When neither does (e.g. a 3rd-party-administered TIP-20 whose
+// DEFAULT_ADMIN is held by the token issuer), any grant/revoke writes we emit would
+// revert on-chain, so callers must skip emitting them. Only call when
+// tokenImpl.Capabilities().SupportsAdminRole is true.
 func (a *EVMPoolAdapter) canAdministerTokenRoles(
 	b cldf_ops.Bundle,
 	chain evm.Chain,
@@ -763,7 +764,7 @@ func (a *EVMPoolAdapter) canAdministerTokenRoles(
 	tokenAddr common.Address,
 	tokenImpl tokenimpl.Token,
 ) (bool, error) {
-	hasDeployerAdmin, err := tokenImpl.HasAdminRole(b, chain, tokenAddr, chain.DeployerKey.From)
+	hasDeployerAdmin, err := tokenImpl.HasBurnMintAdminRole(b, chain, tokenAddr, chain.DeployerKey.From)
 	if err != nil {
 		return false, fmt.Errorf("failed to check deployer admin role for token %q on chain %d: %w", tokenAddr.Hex(), input.ChainSelector, err)
 	}
@@ -783,7 +784,7 @@ func (a *EVMPoolAdapter) canAdministerTokenRoles(
 		// "neither holds the admin role", which would be inaccurate.
 		return false, fmt.Errorf("failed to resolve CLL timelock address for token %q on chain %d: %w", tokenAddr.Hex(), input.ChainSelector, err)
 	}
-	hasTimelockAdmin, err := tokenImpl.HasAdminRole(b, chain, tokenAddr, timelockAddr)
+	hasTimelockAdmin, err := tokenImpl.HasBurnMintAdminRole(b, chain, tokenAddr, timelockAddr)
 	if err != nil {
 		return false, fmt.Errorf("failed to check timelock admin role for token %q on chain %d: %w", tokenAddr.Hex(), input.ChainSelector, err)
 	}

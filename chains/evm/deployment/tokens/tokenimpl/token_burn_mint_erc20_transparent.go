@@ -45,6 +45,16 @@ func (tokenBurnMintERC20Transparent) RevokeAdminRole(b operations.Bundle, chain 
 	return nil, fmt.Errorf("RevokeAdminRole is not supported for BurnMintERC20TransparentToken: DEFAULT_ADMIN_ROLE transfer requires the 2-step beginDefaultAdminTransfer/acceptDefaultAdminTransfer flow (see Capabilities.UsesAsyncRoleManagement)")
 }
 
+// HasBurnMintAdminRole delegates to HasAdminRole: for this token the burn/mint admin role is
+// DEFAULT_ADMIN_ROLE.
+func (t tokenBurnMintERC20Transparent) HasBurnMintAdminRole(b operations.Bundle, chain evm.Chain, token, user common.Address) (bool, error) {
+	return t.HasAdminRole(b, chain, token, user)
+}
+
+func (t tokenBurnMintERC20Transparent) RevokeBurnMintAdminRole(b operations.Bundle, chain evm.Chain, token, user common.Address) ([]contract.WriteOutput, error) {
+	return t.RevokeAdminRole(b, chain, token, user)
+}
+
 // HasAdminRole checks DEFAULT_ADMIN_ROLE (the zero bytes32 constant for every OZ AccessControl
 // contract, so no read is needed to look it up).
 func (tokenBurnMintERC20Transparent) HasAdminRole(b operations.Bundle, chain evm.Chain, token, user common.Address) (bool, error) {
