@@ -51,6 +51,11 @@ contract ERC20LockBoxSetup is BaseTest {
     s_erc20LockBox.applyAuthorizedCallerUpdates(
       AuthorizedCallers.AuthorizedCallerArgs({addedCallers: callers, removedCallers: new address[](0)})
     );
+
+    // Allow the remote chain selector the tests deposit/withdraw with.
+    uint64[] memory chainSelectorsToAdd = new uint64[](1);
+    chainSelectorsToAdd[0] = 0;
+    s_erc20LockBox.applyChainSelectorUpdates(new uint64[](0), chainSelectorsToAdd);
   }
 
   /// @notice Deploys the lock box under test. Overridden by variants with a different mechanism.

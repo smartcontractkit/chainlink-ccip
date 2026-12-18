@@ -86,6 +86,19 @@ contract SiloedUSDCTokenPoolSetup is USDCSetup {
         AuthorizedCallers.AuthorizedCallerArgs({addedCallers: allowedCallers, removedCallers: new address[](0)})
       );
 
+    uint64[] memory sourceChainSelectors = new uint64[](1);
+    sourceChainSelectors[0] = SOURCE_CHAIN_SELECTOR;
+    s_sourceLockBox.applyChainSelectorUpdates(new uint64[](0), sourceChainSelectors);
+
+    uint64[] memory destChainSelectors = new uint64[](1);
+    destChainSelectors[0] = DEST_CHAIN_SELECTOR;
+    s_destLockBox.applyChainSelectorUpdates(new uint64[](0), destChainSelectors);
+
+    uint64[] memory lockBoxChainSelectors = new uint64[](2);
+    lockBoxChainSelectors[0] = SOURCE_CHAIN_SELECTOR;
+    lockBoxChainSelectors[1] = DEST_CHAIN_SELECTOR;
+    s_lockBox.applyChainSelectorUpdates(new uint64[](0), lockBoxChainSelectors);
+
     SiloedLockReleaseTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedLockReleaseTokenPool.LockBoxConfig[](2);
     lockBoxes[0] = SiloedLockReleaseTokenPool.LockBoxConfig({
       remoteChainSelector: SOURCE_CHAIN_SELECTOR, lockBox: address(s_sourceLockBox)

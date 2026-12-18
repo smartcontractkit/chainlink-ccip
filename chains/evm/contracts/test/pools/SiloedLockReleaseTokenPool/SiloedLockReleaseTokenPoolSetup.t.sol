@@ -65,6 +65,15 @@ contract SiloedLockReleaseTokenPoolSetup is BaseTest {
       AuthorizedCallers.AuthorizedCallerArgs({addedCallers: allowedCallers, removedCallers: new address[](0)})
     );
 
+    uint64[] memory sharedChainSelectors = new uint64[](2);
+    sharedChainSelectors[0] = DEST_CHAIN_SELECTOR;
+    sharedChainSelectors[1] = SOURCE_CHAIN_SELECTOR;
+    s_lockBox.applyChainSelectorUpdates(new uint64[](0), sharedChainSelectors);
+
+    uint64[] memory siloChainSelectors = new uint64[](1);
+    siloChainSelectors[0] = SILOED_CHAIN_SELECTOR;
+    s_siloLockBox.applyChainSelectorUpdates(new uint64[](0), siloChainSelectors);
+
     // Configure lockboxes for both chains.
     SiloedLockReleaseTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedLockReleaseTokenPool.LockBoxConfig[](3);
     lockBoxes[0] =

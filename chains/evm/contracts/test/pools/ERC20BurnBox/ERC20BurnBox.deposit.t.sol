@@ -12,6 +12,8 @@ import {IAccessControl} from "@openzeppelin/contracts@5.3.0/access/IAccessContro
 /// @notice Burn-specific deposit tests. The validation reverts shared with ERC20LockBox are covered by
 /// the ERC20LockBox suite; this box reuses the same `_validateDepositWithdraw`.
 contract ERC20BurnBox_deposit is ERC20BurnBoxSetup {
+  uint64 internal constant CHAIN_A = 111;
+
   function testFuzz_deposit_Burns(
     uint256 amount
   ) public {
@@ -121,6 +123,10 @@ contract ERC20BurnBox_deposit is ERC20BurnBoxSetup {
       AuthorizedCallers.AuthorizedCallerArgs({addedCallers: callers, removedCallers: new address[](0)})
     );
 
+    uint64[] memory chainSelectorsToAdd = new uint64[](1);
+    chainSelectorsToAdd[0] = 0;
+    box.applyChainSelectorUpdates(new uint64[](0), chainSelectorsToAdd);
+
     deal(address(token), s_allowedCaller, amount);
 
     vm.startPrank(s_allowedCaller);
@@ -132,5 +138,14 @@ contract ERC20BurnBox_deposit is ERC20BurnBoxSetup {
       )
     );
     box.deposit(address(token), 0, amount);
+  }
+
+  function test_deposit_RevertWhen_ChainSelectorNotAllowed() public {
+    uint256 amount = 1000e18;
+
+    vm.startPrank(s_allowedCaller);
+    s_token.approve(address(s_burnBox), amount);
+    vm.expectRevert(abi.encodeWithSelector(ERC20LockBox.ChainSelectorNotAllowed.selector, CHAIN_A));
+    s_burnBox.deposit(address(s_token), CHAIN_A, amount);
   }
 }

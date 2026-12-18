@@ -26,10 +26,10 @@ contract ERC20BurnBox is ERC20LockBox {
   /// @inheritdoc ILockBox
   function deposit(
     address token,
-    uint64, // remoteChainSelector
+    uint64 remoteChainSelector,
     uint256 amount
   ) external override {
-    _validateDepositWithdraw(token, amount);
+    _validateDepositWithdraw(token, remoteChainSelector, amount);
 
     IBurnMintERC20(token).burnFrom(msg.sender, amount);
 
@@ -42,11 +42,11 @@ contract ERC20BurnBox is ERC20LockBox {
   /// @inheritdoc ILockBox
   function withdraw(
     address token,
-    uint64, // remoteChainSelector
+    uint64 remoteChainSelector,
     uint256 amount,
     address recipient
   ) external override {
-    _validateDepositWithdraw(token, amount);
+    _validateDepositWithdraw(token, remoteChainSelector, amount);
 
     if (recipient == address(0)) {
       revert RecipientCannotBeZeroAddress();

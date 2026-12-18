@@ -56,6 +56,10 @@ contract ERC20BurnBox_siloedLockReleaseTokenPool is BaseTest {
       AuthorizedCallers.AuthorizedCallerArgs({addedCallers: callers, removedCallers: new address[](0)})
     );
 
+    uint64[] memory chainSelectorsToAdd = new uint64[](1);
+    chainSelectorsToAdd[0] = DEST_CHAIN_SELECTOR;
+    s_burnBox.applyChainSelectorUpdates(new uint64[](0), chainSelectorsToAdd);
+
     SiloedLockReleaseTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedLockReleaseTokenPool.LockBoxConfig[](1);
     lockBoxes[0] =
       SiloedLockReleaseTokenPool.LockBoxConfig({remoteChainSelector: DEST_CHAIN_SELECTOR, lockBox: address(s_burnBox)});

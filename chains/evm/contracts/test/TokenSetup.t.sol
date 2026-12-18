@@ -41,6 +41,11 @@ contract TokenSetup is TokenFixture {
       AuthorizedCallers.AuthorizedCallerArgs({addedCallers: authorizedCallers, removedCallers: new address[](0)});
     lockBox.applyAuthorizedCallerUpdates(args);
 
+    uint64[] memory allowedChainSelectors = new uint64[](2);
+    allowedChainSelectors[0] = SOURCE_CHAIN_SELECTOR;
+    allowedChainSelectors[1] = DEST_CHAIN_SELECTOR;
+    lockBox.applyChainSelectorUpdates(new uint64[](0), allowedChainSelectors);
+
     if (isSourcePool) {
       s_sourcePoolByToken[address(token)] = address(pool);
     } else {
