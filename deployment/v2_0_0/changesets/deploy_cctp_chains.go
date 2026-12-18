@@ -26,6 +26,8 @@ import (
 type CCTPChainConfig struct {
 	// TokenMessengerV1 is the address of the CCTP v1 TokenMessenger contract.
 	TokenMessengerV1 string
+	// DisableCCTPV1 keeps CCTP V1 off: TokenMessengerV1 is not defaulted and must be empty.
+	DisableCCTPV1 bool
 	// TokenMessengerV2 is the address of the CCTP v2 TokenMessenger contract.
 	TokenMessengerV2 string
 	// USDCToken is the address of the USDCToken contract.
@@ -140,7 +142,7 @@ func withCCTPChainDefaults(blockChains cldf_chain.BlockChains, chainSel uint64, 
 			chainCfg.FeeAggregator = chainDeployerKey(blockChains, chainSel)
 		}
 		if defaults, ok := config.GetCCTPChainDefaults(chainSel); ok {
-			if chainCfg.TokenMessengerV1 == "" {
+			if chainCfg.TokenMessengerV1 == "" && !chainCfg.DisableCCTPV1 {
 				chainCfg.TokenMessengerV1 = defaults.TokenMessengerV1
 			}
 			if chainCfg.TokenMessengerV2 == "" {
@@ -229,6 +231,9 @@ func makeVerifyDeployCCTPChains(_ *adapters.CCTPChainRegistry, _ *changesets.MCM
 				}
 				if chainCfg.TokenMessengerV1 != "" && !common.IsHexAddress(chainCfg.TokenMessengerV1) {
 					return fmt.Errorf("invalid TokenMessengerV1 for chain %d", chainSel)
+				}
+				if chainCfg.DisableCCTPV1 && chainCfg.TokenMessengerV1 != "" {
+					return fmt.Errorf("TokenMessengerV1 must be empty when DisableCCTPV1 is set for chain %d", chainSel)
 				}
 			}
 			for remoteChainSelector := range chainCfg.RemoteChains {

@@ -685,6 +685,20 @@ func TestDeployCCTPChains_VerifyPreconditions(t *testing.T) {
 			expectedError: "invalid TokenMessengerV1",
 		},
 		{
+			desc: "failure - CCTP v1 token messenger set while CCTP v1 is disabled",
+			cfg: v2_0_0_changesets.DeployCCTPChainsConfig{
+				Chains: map[uint64]v2_0_0_changesets.CCTPChainConfig{
+					5009297550715157269: {
+						USDCType:         adapters.Canonical,
+						TokenMessengerV1: "0x9999999999999999999999999999999999999999",
+						TokenMessengerV2: "0x8888888888888888888888888888888888888888",
+						DisableCCTPV1:    true,
+					},
+				},
+			},
+			expectedError: "TokenMessengerV1 must be empty when DisableCCTPV1 is set",
+		},
+		{
 			desc: "failure - invalid CCTP v2 token messenger",
 			cfg: v2_0_0_changesets.DeployCCTPChainsConfig{
 				Chains: map[uint64]v2_0_0_changesets.CCTPChainConfig{
