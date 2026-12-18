@@ -37,6 +37,14 @@ func (tokenBurnMintERC677) RevokeAdminRole(_ operations.Bundle, _ evm.Chain, _, 
 	return nil, fmt.Errorf("admin role revoke not supported for BurnMintERC677 token type")
 }
 
+func (t tokenBurnMintERC677) HasBurnMintAdminRole(b operations.Bundle, chain evm.Chain, token, user common.Address) (bool, error) {
+	return t.HasAdminRole(b, chain, token, user)
+}
+
+func (t tokenBurnMintERC677) RevokeBurnMintAdminRole(b operations.Bundle, chain evm.Chain, token, user common.Address) ([]contract.WriteOutput, error) {
+	return t.RevokeAdminRole(b, chain, token, user)
+}
+
 func (tokenBurnMintERC677) HasAdminRole(_ operations.Bundle, _ evm.Chain, _, _ common.Address) (bool, error) {
 	return false, fmt.Errorf("admin role checks not supported for BurnMintERC677 token type")
 }

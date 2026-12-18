@@ -14,6 +14,7 @@ import (
 	"github.com/smartcontractkit/chainlink-ccip/deployment/testhelpers"
 	tokensapi "github.com/smartcontractkit/chainlink-ccip/deployment/tokens"
 	cciputils "github.com/smartcontractkit/chainlink-ccip/deployment/utils"
+	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/changesets"
 	datastore_utils "github.com/smartcontractkit/chainlink-ccip/deployment/utils/datastore"
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/mcms"
 	"github.com/smartcontractkit/chainlink-deployments-framework/datastore"
@@ -67,9 +68,9 @@ func DeployCrossChainTokenEVM(t *testing.T, env *cldf_deployment.Environment, se
 	return token
 }
 
-// TestCrossChainTokenTokenExpansion exercises the CrossChainToken through token expansion: deploy,
-// CCIP admin, pool mint/burn role grant, the pending DEFAULT_ADMIN handover, and revocation of
-// BURN_MINT_ADMIN_ROLE.
+// TestCrossChainTokenTokenExpansion exercises the external-admin path: the CLL timelock holds
+// BURN_MINT_ADMIN from deploy, the deployer's DEFAULT_ADMIN is handed to the external admin, and
+// the pool's mint/burn roles are granted via MCMS by the timelock.
 func TestCrossChainTokenTokenExpansion(t *testing.T) {
 	selector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(),
@@ -96,6 +97,13 @@ func TestCrossChainTokenTokenExpansion(t *testing.T) {
 	)
 	require.NoError(t, err)
 	MergeAddresses(t, env, output.DataStore)
+	DeployMCMS(t, env, selector, []string{cciputils.CLLQualifier})
+
+	mcmsReader, ok := changesets.GetRegistry().GetMCMSReader(chainsel.FamilyEVM)
+	require.True(t, ok)
+	timelockRef, err := mcmsReader.GetTimelockRef(*env, selector, mcms.Input{Qualifier: cciputils.CLLQualifier})
+	require.NoError(t, err)
+	timelockAddress := common.HexToAddress(timelockRef.Address)
 
 	ctx := t.Context()
 	token := DeployCrossChainTokenEVM(t, env, selector, customer.Hex())
@@ -114,20 +122,24 @@ func TestCrossChainTokenTokenExpansion(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, customer, ccipAdmin)
 
-	// The deployer starts as both DEFAULT_ADMIN and BURN_MINT_ADMIN.
-	hasRole, err := token.HasRole(&bind.CallOpts{Context: ctx}, defaultAdminRole, chain.DeployerKey.From)
+	// The timelock holds BURN_MINT_ADMIN from deploy; the deployer does not.
+	hasRole, err := token.HasRole(&bind.CallOpts{Context: ctx}, burnMintAdminRole, timelockAddress)
 	require.NoError(t, err)
 	require.True(t, hasRole)
 	hasRole, err = token.HasRole(&bind.CallOpts{Context: ctx}, burnMintAdminRole, chain.DeployerKey.From)
 	require.NoError(t, err)
-	require.True(t, hasRole)
+	require.False(t, hasRole)
 
-	// A DEFAULT_ADMIN transfer to the external admin is pending (not yet accepted).
+	// A DEFAULT_ADMIN transfer to the external admin is pending; the deployer still holds it.
 	pending, err := token.PendingDefaultAdmin(&bind.CallOpts{Context: ctx})
 	require.NoError(t, err)
 	require.Equal(t, customer, pending.NewAdmin)
+	hasRole, err = token.HasRole(&bind.CallOpts{Context: ctx}, defaultAdminRole, chain.DeployerKey.From)
+	require.NoError(t, err)
+	require.True(t, hasRole)
 
-	// Deploy a burn/mint pool; it should receive MINTER and BURNER.
+	// Deploy a burn/mint pool; it should receive MINTER and BURNER (granted via MCMS by the
+	// timelock, which holds BURN_MINT_ADMIN).
 	poolRef := DeployBurnMintPoolEVM(t, env, selector, cciputils.Version_1_6_1, token.Address())
 	poolAddr := common.HexToAddress(poolRef.Address)
 
@@ -137,26 +149,195 @@ func TestCrossChainTokenTokenExpansion(t *testing.T) {
 	hasRole, err = token.HasRole(&bind.CallOpts{Context: ctx}, burnerRole, poolAddr)
 	require.NoError(t, err)
 	require.True(t, hasRole)
+}
 
-	// Revoke BURN_MINT_ADMIN from the deployer. The deployer still holds DEFAULT_ADMIN, so this
-	// executes directly; DEFAULT_ADMIN is left untouched (it is transferred, not revoked).
-	revokeOutput, err := revokeTokenAdminRoleForTest(t, env, selector, token.Address().Hex(), chain.DeployerKey.From.Hex(), customer.Hex())
+// TestCrossChainTokenTokenExpansionTimelockAdmin covers the default path where no external admin
+// is configured: the CLL timelock holds BURN_MINT_ADMIN from deploy and accepts DEFAULT_ADMIN, so
+// it ends up with uniform custody and the deployer holds nothing.
+func TestCrossChainTokenTokenExpansionTimelockAdmin(t *testing.T) {
+	selector := chainsel.TEST_90000001.Selector
+	env, err := environment.New(t.Context(),
+		environment.WithEVMSimulatedWithConfig(t,
+			[]uint64{selector},
+			onchain.EVMSimLoaderConfig{NumAdditionalAccounts: 1},
+		),
+	)
 	require.NoError(t, err)
-	testhelpers.ProcessTimelockProposals(t, *env, revokeOutput.MCMSTimelockProposals, false)
 
+	chain, ok := env.BlockChains.EVMChains()[selector]
+	require.True(t, ok)
+
+	SeedUltraFastCurseMCMS(t, env)
+	output, err := deployapi.DeployContracts(deployapi.GetRegistry()).Apply(*env,
+		deployapi.ContractDeploymentConfig{
+			MCMS: mcms.Input{},
+			Chains: map[uint64]deployapi.ContractDeploymentConfigPerChain{
+				selector: NewDefaultDeploymentConfigForEVM(cciputils.Version_1_6_0),
+			},
+		},
+	)
+	require.NoError(t, err)
+	MergeAddresses(t, env, output.DataStore)
+	DeployMCMS(t, env, selector, []string{cciputils.CLLQualifier})
+
+	mcmsReader, ok := changesets.GetRegistry().GetMCMSReader(chainsel.FamilyEVM)
+	require.True(t, ok)
+	timelockRef, err := mcmsReader.GetTimelockRef(*env, selector, mcms.Input{Qualifier: cciputils.CLLQualifier})
+	require.NoError(t, err)
+	timelockAddress := common.HexToAddress(timelockRef.Address)
+
+	ctx := t.Context()
+	// No external admin: TokenExpansion defaults to the timelock, which accepts DEFAULT_ADMIN.
+	token := DeployCrossChainTokenEVM(t, env, selector, "")
+
+	defaultAdminRole, err := token.DEFAULTADMINROLE(&bind.CallOpts{Context: ctx})
+	require.NoError(t, err)
+	burnMintAdminRole, err := token.BURNMINTADMINROLE(&bind.CallOpts{Context: ctx})
+	require.NoError(t, err)
+
+	// The timelock ends up with both roles; the deployer holds neither.
+	hasRole, err := token.HasRole(&bind.CallOpts{Context: ctx}, defaultAdminRole, timelockAddress)
+	require.NoError(t, err)
+	require.True(t, hasRole)
+	hasRole, err = token.HasRole(&bind.CallOpts{Context: ctx}, burnMintAdminRole, timelockAddress)
+	require.NoError(t, err)
+	require.True(t, hasRole)
+	hasRole, err = token.HasRole(&bind.CallOpts{Context: ctx}, defaultAdminRole, chain.DeployerKey.From)
+	require.NoError(t, err)
+	require.False(t, hasRole)
 	hasRole, err = token.HasRole(&bind.CallOpts{Context: ctx}, burnMintAdminRole, chain.DeployerKey.From)
 	require.NoError(t, err)
 	require.False(t, hasRole)
 
-	hasRole, err = token.HasRole(&bind.CallOpts{Context: ctx}, defaultAdminRole, chain.DeployerKey.From)
+	// Revoking strips the timelock's burn/mint admin role; it keeps DEFAULT_ADMIN.
+	revokeOutput, err := revokeTokenAdminRoleForTest(t, env, selector, token.Address().Hex(), "", "")
+	require.NoError(t, err)
+	require.Len(t, revokeOutput.MCMSTimelockProposals, 1)
+	testhelpers.ProcessTimelockProposals(t, *env, revokeOutput.MCMSTimelockProposals, false)
+
+	hasRole, err = token.HasRole(&bind.CallOpts{Context: ctx}, burnMintAdminRole, timelockAddress)
+	require.NoError(t, err)
+	require.False(t, hasRole)
+	hasRole, err = token.HasRole(&bind.CallOpts{Context: ctx}, defaultAdminRole, timelockAddress)
 	require.NoError(t, err)
 	require.True(t, hasRole)
 
-	// The pool's mint/burn roles are unaffected by the revocation.
-	hasRole, err = token.HasRole(&bind.CallOpts{Context: ctx}, minterRole, poolAddr)
+	// Re-running the revoke is a no-op.
+	revokeOutput, err = revokeTokenAdminRoleForTest(t, env, selector, token.Address().Hex(), "", "")
 	require.NoError(t, err)
-	require.True(t, hasRole)
-	hasRole, err = token.HasRole(&bind.CallOpts{Context: ctx}, burnerRole, poolAddr)
+	require.Empty(t, revokeOutput.MCMSTimelockProposals)
+}
+
+// TestCrossChainTokenRevokeHandsOverDefaultAdmin verifies that revoke_token_admin_role, for a token
+// that separates the burn/mint admin role from DEFAULT_ADMIN_ROLE, begins a DEFAULT_ADMIN transfer
+// to the fallback as well as revoking the burn/mint admin role, and is idempotent.
+func TestCrossChainTokenRevokeHandsOverDefaultAdmin(t *testing.T) {
+	selector := chainsel.TEST_90000001.Selector
+	env, err := environment.New(t.Context(),
+		environment.WithEVMSimulatedWithConfig(t,
+			[]uint64{selector},
+			onchain.EVMSimLoaderConfig{NumAdditionalAccounts: 1},
+		),
+	)
 	require.NoError(t, err)
-	require.True(t, hasRole)
+
+	chain, ok := env.BlockChains.EVMChains()[selector]
+	require.True(t, ok)
+	require.NotEmpty(t, chain.Users)
+	newOwner := chain.Users[0].From
+
+	SeedUltraFastCurseMCMS(t, env)
+	output, err := deployapi.DeployContracts(deployapi.GetRegistry()).Apply(*env,
+		deployapi.ContractDeploymentConfig{
+			MCMS: mcms.Input{},
+			Chains: map[uint64]deployapi.ContractDeploymentConfigPerChain{
+				selector: NewDefaultDeploymentConfigForEVM(cciputils.Version_1_6_0),
+			},
+		},
+	)
+	require.NoError(t, err)
+	MergeAddresses(t, env, output.DataStore)
+	DeployMCMS(t, env, selector, []string{cciputils.CLLQualifier})
+
+	mcmsReader, ok := changesets.GetRegistry().GetMCMSReader(chainsel.FamilyEVM)
+	require.True(t, ok)
+	timelockRef, err := mcmsReader.GetTimelockRef(*env, selector, mcms.Input{Qualifier: cciputils.CLLQualifier})
+	require.NoError(t, err)
+	timelockAddress := common.HexToAddress(timelockRef.Address)
+
+	ctx := t.Context()
+	token := DeployCrossChainTokenEVM(t, env, selector, "")
+
+	burnMintAdminRole, err := token.BURNMINTADMINROLE(&bind.CallOpts{Context: ctx})
+	require.NoError(t, err)
+
+	// Revoke with a fallback (the new owner): the timelock's burn/mint admin role is revoked and a
+	// DEFAULT_ADMIN transfer to the new owner is begun.
+	revokeOutput, err := revokeTokenAdminRoleForTest(t, env, selector, token.Address().Hex(), "", newOwner.Hex())
+	require.NoError(t, err)
+	require.Len(t, revokeOutput.MCMSTimelockProposals, 1)
+	testhelpers.ProcessTimelockProposals(t, *env, revokeOutput.MCMSTimelockProposals, false)
+
+	hasRole, err := token.HasRole(&bind.CallOpts{Context: ctx}, burnMintAdminRole, timelockAddress)
+	require.NoError(t, err)
+	require.False(t, hasRole)
+	pending, err := token.PendingDefaultAdmin(&bind.CallOpts{Context: ctx})
+	require.NoError(t, err)
+	require.Equal(t, newOwner, pending.NewAdmin)
+
+	// Re-running is a no-op: the burn/mint admin role is already revoked (nobody holds it), so
+	// the sequence returns early before the fallback logic.
+	revokeOutput, err = revokeTokenAdminRoleForTest(t, env, selector, token.Address().Hex(), "", newOwner.Hex())
+	require.NoError(t, err)
+	require.Empty(t, revokeOutput.MCMSTimelockProposals)
+}
+
+// TestCrossChainTokenRevokeDoesNotClobberPendingTransfer verifies that revoke_token_admin_role does
+// not overwrite an in-flight DEFAULT_ADMIN transfer to a different address: on the customer path a
+// pending transfer to the customer must survive a revoke that passes a different fallback.
+func TestCrossChainTokenRevokeDoesNotClobberPendingTransfer(t *testing.T) {
+	selector := chainsel.TEST_90000001.Selector
+	env, err := environment.New(t.Context(),
+		environment.WithEVMSimulatedWithConfig(t,
+			[]uint64{selector},
+			onchain.EVMSimLoaderConfig{NumAdditionalAccounts: 2},
+		),
+	)
+	require.NoError(t, err)
+
+	chain, ok := env.BlockChains.EVMChains()[selector]
+	require.True(t, ok)
+	require.Len(t, chain.Users, 2)
+	customer := chain.Users[0].From
+	otherFallback := chain.Users[1].From
+
+	SeedUltraFastCurseMCMS(t, env)
+	output, err := deployapi.DeployContracts(deployapi.GetRegistry()).Apply(*env,
+		deployapi.ContractDeploymentConfig{
+			MCMS: mcms.Input{},
+			Chains: map[uint64]deployapi.ContractDeploymentConfigPerChain{
+				selector: NewDefaultDeploymentConfigForEVM(cciputils.Version_1_6_0),
+			},
+		},
+	)
+	require.NoError(t, err)
+	MergeAddresses(t, env, output.DataStore)
+	DeployMCMS(t, env, selector, []string{cciputils.CLLQualifier})
+
+	ctx := t.Context()
+	token := DeployCrossChainTokenEVM(t, env, selector, customer.Hex())
+
+	// The deploy left a pending DEFAULT_ADMIN transfer to the customer.
+	pending, err := token.PendingDefaultAdmin(&bind.CallOpts{Context: ctx})
+	require.NoError(t, err)
+	require.Equal(t, customer, pending.NewAdmin)
+
+	// Revoking with a different fallback must not overwrite that pending transfer.
+	revokeOutput, err := revokeTokenAdminRoleForTest(t, env, selector, token.Address().Hex(), "", otherFallback.Hex())
+	require.NoError(t, err)
+	testhelpers.ProcessTimelockProposals(t, *env, revokeOutput.MCMSTimelockProposals, false)
+
+	pending, err = token.PendingDefaultAdmin(&bind.CallOpts{Context: ctx})
+	require.NoError(t, err)
+	require.Equal(t, customer, pending.NewAdmin)
 }

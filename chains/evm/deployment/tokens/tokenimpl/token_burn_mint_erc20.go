@@ -35,6 +35,14 @@ func (tokenBurnMintERC20) RevokeAdminRole(b operations.Bundle, chain evm.Chain, 
 	return revokeDefaultAdminRoleBurnMintERC20(b, chain, token, user)
 }
 
+func (t tokenBurnMintERC20) HasBurnMintAdminRole(b operations.Bundle, chain evm.Chain, token, user common.Address) (bool, error) {
+	return t.HasAdminRole(b, chain, token, user)
+}
+
+func (t tokenBurnMintERC20) RevokeBurnMintAdminRole(b operations.Bundle, chain evm.Chain, token, user common.Address) ([]contract.WriteOutput, error) {
+	return t.RevokeAdminRole(b, chain, token, user)
+}
+
 func (tokenBurnMintERC20) HasAdminRole(b operations.Bundle, chain evm.Chain, token, user common.Address) (bool, error) {
 	return hasDefaultAdminRoleBurnMintERC20(b, chain, token, user)
 }

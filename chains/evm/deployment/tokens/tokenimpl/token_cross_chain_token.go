@@ -26,9 +26,15 @@ func (tokenCrossChainToken) Capabilities() CapabilitySet {
 		ParticipatesInPoolRoleGrant: true,
 		UsesAsyncRoleManagement:     true,
 		// BURN_MINT_ADMIN_ROLE is a normal, synchronously revocable role distinct from the async
-		// DEFAULT_ADMIN_ROLE, so RevokeAdminRole can target it. It is also what authorizes
+		// DEFAULT_ADMIN_ROLE, so RevokeBurnMintAdminRole can target it. It is also what authorizes
 		// GrantPoolRoles, unlike the transparent variants where DEFAULT_ADMIN does.
-		SupportsRevokeAdminRole: true,
+		//
+		// Revoking it strips the target's burn/mint authority (by default the timelock; an external
+		// admin only when passed explicitly as AdminAddress), so any later pool deployment for this
+		// token skips its mint/burn grant. Deploy all pools before revoking; recover by having the
+		// DEFAULT_ADMIN_ROLE holder call grantRole(BURN_MINT_ADMIN_ROLE, ...), which is synchronous
+		// (no accept step).
+		SupportsRevokeBurnMintAdminRole: true,
 		// CrossChainToken uses OZ AccessControlDefaultAdminRules (non-upgradeable): grantRole/
 		// revokeRole revert unconditionally for DEFAULT_ADMIN_ROLE, and the role can only move via
 		// beginDefaultAdminTransfer (deployer-signed) + acceptDefaultAdminTransfer (signed by the
@@ -39,9 +45,44 @@ func (tokenCrossChainToken) Capabilities() CapabilitySet {
 	}
 }
 
+// HasBurnMintAdminRole checks BURN_MINT_ADMIN_ROLE, the role that authorizes GrantPoolRoles and
+// that RevokeBurnMintAdminRole removes. It is distinct from DEFAULT_ADMIN_ROLE, which cannot be
+// revoked.
+func (tokenCrossChainToken) HasBurnMintAdminRole(b operations.Bundle, chain evm.Chain, token, user common.Address) (bool, error) {
+	role, err := operations.ExecuteOperation(
+		b, cross_chain_token.GetBurnMintAdminRole, chain,
+		contract.FunctionInput[struct{}]{
+			ChainSelector: chain.Selector,
+			Address:       token,
+			Args:          struct{}{},
+		},
+		operations.WithRetryConfig(getRetryConfig[struct{}](b, chain, token.Hex())),
+	)
+	if err != nil {
+		return false, fmt.Errorf("failed to get burn mint admin role: %w", err)
+	}
+
+	report, err := operations.ExecuteOperation(
+		b, cross_chain_token.HasRole, chain,
+		contract.FunctionInput[cross_chain_token.RoleAssignment]{
+			ChainSelector: chain.Selector,
+			Address:       token,
+			Args: cross_chain_token.RoleAssignment{
+				Role: role.Output,
+				To:   user,
+			},
+		},
+		operations.WithRetryConfig(getRetryConfig[cross_chain_token.RoleAssignment](b, chain, token.Hex())),
+	)
+	if err != nil {
+		return false, fmt.Errorf("failed to check burn mint admin role for %s: %w", user.Hex(), err)
+	}
+	return report.Output, nil
+}
+
 // HasAdminRole checks DEFAULT_ADMIN_ROLE (the zero bytes32 constant for every OZ AccessControl
 // contract, so no read is needed to look it up). This is the "is the token admin" check used by
-// TidyTokenRoles / canAdministerTokenRoles. Note the asymmetry with RevokeAdminRole below.
+// TidyTokenRoles and the revoke/grant authority gates.
 func (tokenCrossChainToken) HasAdminRole(b operations.Bundle, chain evm.Chain, token, user common.Address) (bool, error) {
 	report, err := operations.ExecuteOperation(
 		b, cross_chain_token.HasRole, chain,
@@ -61,10 +102,15 @@ func (tokenCrossChainToken) HasAdminRole(b operations.Bundle, chain evm.Chain, t
 	return report.Output, nil
 }
 
-// RevokeAdminRole revokes BURN_MINT_ADMIN_ROLE — NOT DEFAULT_ADMIN_ROLE, which cannot be revoked
-// (only transferred). Used to remove our burn/mint-admin authority while we still hold
-// DEFAULT_ADMIN. The caller must hold DEFAULT_ADMIN (the role admin of BURN_MINT_ADMIN).
-func (tokenCrossChainToken) RevokeAdminRole(b operations.Bundle, chain evm.Chain, token, user common.Address) ([]contract.WriteOutput, error) {
+// RevokeAdminRole is unsupported: DEFAULT_ADMIN_ROLE cannot be revoked, only transferred (see
+// GrantAdminRole/AcceptAdminRole). Use RevokeBurnMintAdminRole to remove the burn/mint-admin role.
+func (tokenCrossChainToken) RevokeAdminRole(_ operations.Bundle, _ evm.Chain, _, _ common.Address) ([]contract.WriteOutput, error) {
+	return nil, fmt.Errorf("RevokeAdminRole is not supported for CrossChainToken: DEFAULT_ADMIN_ROLE cannot be revoked, only transferred; use RevokeBurnMintAdminRole for BURN_MINT_ADMIN_ROLE")
+}
+
+// RevokeBurnMintAdminRole revokes BURN_MINT_ADMIN_ROLE, the role that authorizes GrantPoolRoles.
+// The caller must hold DEFAULT_ADMIN_ROLE (the role admin of BURN_MINT_ADMIN).
+func (tokenCrossChainToken) RevokeBurnMintAdminRole(b operations.Bundle, chain evm.Chain, token, user common.Address) ([]contract.WriteOutput, error) {
 	role, err := operations.ExecuteOperation(
 		b, cross_chain_token.GetBurnMintAdminRole, chain,
 		contract.FunctionInput[struct{}]{
@@ -206,9 +252,28 @@ func (tokenCrossChainToken) Deploy(b operations.Bundle, chain evm.Chain, in toke
 		preMintRecipient = chain.DeployerKey.From
 	}
 
-	// Set owner + burnMintRoleAdmin to the deployer so the pool roles can be granted and the
-	// admin handover can be initiated. ccipAdmin starts as the deployer; the sequence sets the
-	// real one via SetCCIPAdmin.
+	// Grant BURN_MINT_ADMIN_ROLE to the resolved custodian rather than the deployer, so custody is
+	// uniform from the start: the custodian (the CLL timelock, or the external admin when no
+	// timelock is configured) holds the burn/mint admin role, while the deployer only holds
+	// DEFAULT_ADMIN temporarily to drive the handover. The pool roles are still granted at deploy
+	// time; because the deployer cannot sign the burn/mint grant, it is queued into the MCMS
+	// proposal and executed by the custodian. When neither a timelock nor an external admin is
+	// configured (direct DeployToken calls, out of scope) fall back to the deployer.
+	//
+	// The custodian is taken from in.TimelockAddress (the changeset's MCMS-qualifier timelock),
+	// whereas the pool-grant gate (EVMPoolAdapter.canAdministerTokenRoles) checks the
+	// CLL-qualified timelock. These are the same in practice because token expansion uses the CLL
+	// qualifier; a non-CLL MCMS qualifier is not supported for CrossChainToken pool-role grants.
+	burnMintRoleAdmin := chain.DeployerKey.From
+	switch {
+	case common.IsHexAddress(in.TimelockAddress):
+		burnMintRoleAdmin = common.HexToAddress(in.TimelockAddress)
+	case common.IsHexAddress(in.ExternalAdmin):
+		burnMintRoleAdmin = common.HexToAddress(in.ExternalAdmin)
+	}
+
+	// owner starts as the deployer so the handover can be initiated. ccipAdmin starts as the
+	// deployer; the sequence sets the real one via SetCCIPAdmin.
 	ref, err := contract.MaybeDeployContract(b, cross_chain_token.Deploy, chain,
 		contract.DeployInput[cross_chain_token.ConstructorArgs]{
 			TypeAndVersion: deployment.NewTypeAndVersion(cross_chain_token.ContractType, *cross_chain_token.Version),
@@ -224,7 +289,7 @@ func (tokenCrossChainToken) Deploy(b operations.Bundle, chain evm.Chain, in toke
 					Decimals:         in.Decimals,
 					CcipAdmin:        chain.DeployerKey.From,
 				},
-				BurnMintRoleAdmin: chain.DeployerKey.From,
+				BurnMintRoleAdmin: burnMintRoleAdmin,
 				Owner:             chain.DeployerKey.From,
 			},
 		},
