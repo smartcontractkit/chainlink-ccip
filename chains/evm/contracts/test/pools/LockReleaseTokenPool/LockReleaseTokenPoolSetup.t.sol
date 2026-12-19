@@ -79,6 +79,11 @@ contract LockReleaseTokenPoolSetup is BaseTest {
       AuthorizedCallers.AuthorizedCallerArgs({addedCallers: allowedCallers, removedCallers: new address[](0)})
     );
 
+    uint64[] memory allowedChainSelectors = new uint64[](2);
+    allowedChainSelectors[0] = SOURCE_CHAIN_SELECTOR;
+    allowedChainSelectors[1] = DEST_CHAIN_SELECTOR;
+    s_lockBox.applyChainSelectorUpdates(new uint64[](0), allowedChainSelectors);
+
     bytes[] memory remotePoolAddresses = new bytes[](1);
     remotePoolAddresses[0] = abi.encode(s_destPoolAddress);
 

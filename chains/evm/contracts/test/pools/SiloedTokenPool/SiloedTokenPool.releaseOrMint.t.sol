@@ -2,11 +2,11 @@
 pragma solidity ^0.8.24;
 
 import {Pool} from "../../../libraries/Pool.sol";
-import {SiloedLockReleaseTokenPoolSetup} from "./SiloedLockReleaseTokenPoolSetup.t.sol";
+import {SiloedTokenPoolSetup} from "./SiloedTokenPoolSetup.t.sol";
 
 import {IERC20} from "@openzeppelin/contracts@5.3.0/token/ERC20/IERC20.sol";
 
-contract SiloedLockReleaseTokenPool_releaseOrMint is SiloedLockReleaseTokenPoolSetup {
+contract SiloedTokenPool_releaseOrMint is SiloedTokenPoolSetup {
   function setUp() public override {
     super.setUp();
 
