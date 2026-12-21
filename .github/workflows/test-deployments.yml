@@ -189,6 +189,10 @@ jobs:
             --build-arg AGAVE_VERSION=4.4.1 \
             -t solana-validator:agave-4.4.1 \
             "${{ github.workspace }}/devenv/images/solana-validator"
+      - name: Install Solana CLI
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/v4.4.1/install)"
+          echo "PATH=$HOME/.local/share/solana/install/active_release/bin:$PATH" >> $GITHUB_ENV
       - name: Test Crosschain Deployments
         id: run-tests
         continue-on-error: true
