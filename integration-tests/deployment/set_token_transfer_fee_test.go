@@ -41,7 +41,7 @@ func TestSetTokenTransferFeeV1_6_0(t *testing.T) {
 
 	// Setup test environment
 	env, err := environment.New(t.Context(),
-		environment.WithSolanaContainer(t, []uint64{src}, programsPath, solanaProgramIDs),
+		environment.WithSolanaContainerWithConfig(t, []uint64{src}, programsPath, solanaProgramIDs, solanaContainerConfig),
 		environment.WithEVMSimulated(t, []uint64{dst}),
 	)
 	require.NoError(t, err)

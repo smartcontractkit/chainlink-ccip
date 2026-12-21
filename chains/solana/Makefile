@@ -14,7 +14,7 @@ export SBF_BUILD_IMAGE ?= solanafoundation/solana-verifiable-build:4.3.0
 # `anchor build` needs, by scripts/setup-contract-env.sh, and is only put first in PATH for
 # the targets that need it. Keep the version equal to the one in that script and in
 # .github/workflows/solana.yml.
-SOLANA_TEST_VERSION ?= 4.3.2
+SOLANA_TEST_VERSION ?= 4.4.1
 SOLANA_TEST_BIN ?= $(HOME)/.local/share/solana/install/releases/$(SOLANA_TEST_VERSION)/solana-release/bin
 
 .PHONY: projectserum_version

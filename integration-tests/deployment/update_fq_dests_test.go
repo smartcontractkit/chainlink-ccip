@@ -127,7 +127,7 @@ func testUpdateFQDestsCrossChain(t *testing.T) {
 	require.NoError(t, err)
 
 	e, err := environment.New(t.Context(),
-		environment.WithSolanaContainer(t, []uint64{solSel}, programsPath, solanaProgramIDs),
+		environment.WithSolanaContainerWithConfig(t, []uint64{solSel}, programsPath, solanaProgramIDs, solanaContainerConfig),
 		environment.WithEVMSimulated(t, []uint64{evmSel}),
 	)
 	require.NoError(t, err)

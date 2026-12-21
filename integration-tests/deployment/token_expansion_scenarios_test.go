@@ -1335,7 +1335,7 @@ func TestTokenExpansionScenariosSolana(t *testing.T) {
 
 	env, err := environment.New(
 		t.Context(),
-		environment.WithSolanaContainer(t, []uint64{solChainSel}, programsPath, solanaProgramIDs),
+		environment.WithSolanaContainerWithConfig(t, []uint64{solChainSel}, programsPath, solanaProgramIDs, solanaContainerConfig),
 		environment.WithEVMSimulated(t, []uint64{evmChainSel, newChainSel}),
 	)
 	require.NoError(t, err)
@@ -2852,7 +2852,7 @@ func TestSolanaCrossFamilyTokenExpansion_thirdPartyPendingTAR(t *testing.T) {
 	// Setup test env
 	env, err := environment.New(
 		t.Context(),
-		environment.WithSolanaContainer(t, []uint64{solChainSel}, programsPath, solanaProgramIDs),
+		environment.WithSolanaContainerWithConfig(t, []uint64{solChainSel}, programsPath, solanaProgramIDs, solanaContainerConfig),
 		environment.WithEVMSimulated(t, []uint64{evmChainSel}),
 	)
 	require.NoError(t, err)

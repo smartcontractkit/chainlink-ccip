@@ -5,7 +5,7 @@ ANCHOR_VERSION="0.29.0"
 SOLANA_VERSION="1.17.25"
 # Agave release for the sBPFv3 rebuild and for the Go tests (they need a solana-test-validator
 # from Agave 4.2 or later). Keep it equal to SOLANA_TEST_VERSION in the Makefile.
-SOLANA_TEST_VERSION="4.3.2"
+SOLANA_TEST_VERSION="4.4.1"
 RUST_VERSION="1.72.1"
 ANCHOR_GO_VERSION="v0.2.3"
 
