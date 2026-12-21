@@ -208,7 +208,7 @@ func deployMCMSInstance(
 			Canceller:        SingleGroupMCMS(),
 			Bypasser:         SingleGroupMCMS(),
 			Proposer:         SingleGroupMCMS(),
-			TimelockMinDelay: big.NewInt(1),
+			TimelockMinDelay: big.NewInt(0),
 			Qualifier:        ptr.String(qualifier),
 			ContractVersion:  contractVersion,
 		},

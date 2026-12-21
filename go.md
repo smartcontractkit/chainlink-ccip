@@ -80,18 +80,13 @@ flowchart LR
 	click chain-selectors href "https://github.com/smartcontractkit/chain-selectors"
 	chainlink-aptos --> chainlink-common
 	click chainlink-aptos href "https://github.com/smartcontractkit/chainlink-aptos"
-	chainlink-canton --> chainlink-ccv
 	chainlink-canton --> chainlink-ccv/build/devenv
-	chainlink-canton --> chainlink-ccv/deployment
-	chainlink-canton --> chainlink-protos/chainlink-ccv/committee-verifier
 	chainlink-canton --> chainlink-protos/chainlink-ccv/heartbeat
 	chainlink-canton --> chainlink-protos/chainlink-ccv/message-discovery
 	chainlink-canton --> chainlink-protos/chainlink-ccv/message-rules
-	chainlink-canton --> chainlink-protos/chainlink-ccv/verifier
 	chainlink-canton --> chainlink-protos/orchestrator
 	chainlink-canton --> chainlink/deployment
 	chainlink-canton --> chainlink/v2
-	chainlink-canton --> mcms
 	click chainlink-canton href "https://github.com/smartcontractkit/chainlink-canton"
 	chainlink-canton/authentication
 	click chainlink-canton/authentication href "https://github.com/smartcontractkit/chainlink-canton"
@@ -143,6 +138,8 @@ flowchart LR
 	click chainlink-common/pkg/chipingress href "https://github.com/smartcontractkit/chainlink-common"
 	chainlink-common/pkg/monitoring
 	click chainlink-common/pkg/monitoring href "https://github.com/smartcontractkit/chainlink-common"
+	chainlink-common/x/config
+	click chainlink-common/x/config href "https://github.com/smartcontractkit/chainlink-common"
 	chainlink-data-streams
 	click chainlink-data-streams href "https://github.com/smartcontractkit/chainlink-data-streams"
 	chainlink-deployments-framework --> ccip-owner-contracts
@@ -212,6 +209,8 @@ flowchart LR
 	click chainlink-stellar href "https://github.com/smartcontractkit/chainlink-stellar"
 	chainlink-stellar/bindings
 	click chainlink-stellar/bindings href "https://github.com/smartcontractkit/chainlink-stellar"
+	chainlink-stellar/deployment
+	click chainlink-stellar/deployment href "https://github.com/smartcontractkit/chainlink-stellar"
 	chainlink-sui --> chainlink-aptos
 	chainlink-sui --> chainlink-ccip
 	click chainlink-sui href "https://github.com/smartcontractkit/chainlink-sui"
@@ -260,10 +259,16 @@ flowchart LR
 	mcms --> chainlink-canton/contracts/v2
 	mcms --> chainlink-ccip/chains/solana
 	mcms --> chainlink-ccip/deployment
+	mcms --> chainlink-ccv
+	mcms --> chainlink-ccv/deployment
+	mcms --> chainlink-common/x/config
 	mcms --> chainlink-deployments-framework
+	mcms --> chainlink-protos/chainlink-ccv/committee-verifier
+	mcms --> chainlink-protos/chainlink-ccv/verifier
 	mcms --> chainlink-protos/job-distributor
 	mcms --> chainlink-stellar
 	mcms --> chainlink-stellar/bindings
+	mcms --> chainlink-stellar/deployment
 	mcms --> chainlink-sui
 	mcms --> chainlink-testing-framework/framework
 	mcms --> chainlink-ton
@@ -311,6 +316,7 @@ flowchart LR
 		 chainlink-common/keystore
 		 chainlink-common/pkg/chipingress
 		 chainlink-common/pkg/monitoring
+		 chainlink-common/x/config
 	end
 	click chainlink-common-repo href "https://github.com/smartcontractkit/chainlink-common"
 
@@ -353,6 +359,7 @@ flowchart LR
 	subgraph chainlink-stellar-repo[chainlink-stellar]
 		 chainlink-stellar
 		 chainlink-stellar/bindings
+		 chainlink-stellar/deployment
 	end
 	click chainlink-stellar-repo href "https://github.com/smartcontractkit/chainlink-stellar"
 
