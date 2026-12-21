@@ -30,6 +30,7 @@ import (
 )
 
 func TestTPRL_VerifyPreconditions_RemoteOutbounds(t *testing.T) {
+	t.Parallel()
 	sel := chainsel.TEST_90000001.Selector
 	dst := chainsel.TEST_90000002.Selector
 	env, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{sel}))
@@ -107,6 +108,7 @@ func TestTPRL_VerifyPreconditions_RemoteOutbounds(t *testing.T) {
 }
 
 func TestTPRL_BasicSetTokenPoolRateLimitsV2(t *testing.T) {
+	t.Parallel()
 	const tokenSymb = "TPRL_V2"
 	const decimalsA = 18
 	const decimalsB = 6
@@ -321,6 +323,7 @@ func TestTPRL_BasicSetTokenPoolRateLimitsV2(t *testing.T) {
 }
 
 func TestTPRL_NoAccidentalOverwritesV2(t *testing.T) {
+	t.Parallel()
 	const tokenSymb = "TPRL_V2_FF_NC"
 	const decimalsA = 18
 	const decimalsB = 6
@@ -484,6 +487,7 @@ func TestTPRL_NoAccidentalOverwritesV2(t *testing.T) {
 }
 
 func TestTPRL_AsymmetricPoolVersions(t *testing.T) {
+	t.Parallel()
 	const tokenSymbl = "TPRL_V161_MIX"
 	const decimalsV1 = uint8(18)
 	const decimalsV2 = uint8(6)
@@ -914,6 +918,7 @@ func forceSimGasLimit(env *cldf_deployment.Environment, gasLimit uint64) {
 // the counterpart's RemoteOutbounds[A] entry is not required, but the counterpart's TPRLConfig
 // must still exist, and the local lane must have at least one outbound bucket.
 func TestTPRL_OutboundOnly_Verify(t *testing.T) {
+	t.Parallel()
 	selA := chainsel.TEST_90000001.Selector
 	selB := chainsel.TEST_90000002.Selector
 	env, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{selA}))
@@ -1095,6 +1100,7 @@ func outboundOnlyV2Setup(t *testing.T, tokenSymb string, decimalsA, decimalsB ui
 // apply on chain A updates A's outbound, leaves A's inbound and chain B's pool untouched, and
 // passes the +110% on-chain validation when the new outbound stays within counterpart headroom.
 func TestTPRL_OutboundOnly_AppliesAndLeavesCounterpartUntouchedV2(t *testing.T) {
+	t.Parallel()
 	const tokenSymb = "TPRL_OBO_OK"
 	const decimalsA, decimalsB = uint8(18), uint8(6)
 
@@ -1161,6 +1167,7 @@ func TestTPRL_OutboundOnly_AppliesAndLeavesCounterpartUntouchedV2(t *testing.T) 
 // chain B's on-chain inbound is below the new outbound * 1.10 threshold and that nothing is
 // written to chain A as a result.
 func TestTPRL_OutboundOnly_RejectsBelowThresholdV2(t *testing.T) {
+	t.Parallel()
 	const tokenSymb = "TPRL_OBO_REJ"
 	const decimalsA, decimalsB = uint8(18), uint8(6)
 
@@ -1206,6 +1213,7 @@ func TestTPRL_OutboundOnly_RejectsBelowThresholdV2(t *testing.T) {
 // pools only support a single default bucket; the test exercises the v1.x adapter path (PoolOps
 // GetCurrentRateLimits pass-through and EVMPoolAdapter.GetOnchainRateLimits).
 func TestTPRL_OutboundOnly_V161(t *testing.T) {
+	t.Parallel()
 	const tokenSymb = "TPRL_OBO_V161"
 	const decimalsA, decimalsB = uint8(18), uint8(6)
 

@@ -92,6 +92,7 @@ func fundOnRampWithFeeToken(t *testing.T, env *cldf_deployment.Environment, sele
 // TestWithdrawFeeTokensEVM_V1_6_0 exercises the changeset across two chains at once, with two fee
 // tokens on each, which is the shape operators actually run: one proposal, many lanes.
 func TestWithdrawFeeTokensEVM_V1_6_0(t *testing.T) {
+	t.Parallel()
 	selA := chainsel.TEST_90000001.Selector
 	selB := chainsel.TEST_90000002.Selector
 
@@ -211,6 +212,7 @@ func TestWithdrawFeeTokensEVM_V1_6_0(t *testing.T) {
 }
 
 func TestWithdrawFeeTokens_ValidationErrors(t *testing.T) {
+	t.Parallel()
 	evmSel := chainsel.TEST_90000001.Selector
 
 	env, err := environment.New(t.Context(),
@@ -391,6 +393,7 @@ func setupSolanaFeeToken(
 // TestWithdrawFeeTokensSolana_V1_6_0 covers the Solana path end to end, including the per-token
 // amount that only Solana can honour: a partial withdrawal first, then a full sweep of what's left.
 func TestWithdrawFeeTokensSolana_V1_6_0(t *testing.T) {
+	t.Parallel()
 	solSel := chainsel.SOLANA_DEVNET.Selector
 
 	programsPath, ds, err := PreloadSolanaEnvironment(t, solSel)

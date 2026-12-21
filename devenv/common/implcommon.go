@@ -203,12 +203,22 @@ func deployMCMSInstance(
 	selector uint64,
 	qualifier string,
 ) error {
+	family, err := chainsel.GetSelectorFamily(selector)
+	if err != nil {
+		return fmt.Errorf("getting chain family for selector %d: %w", selector, err)
+	}
+	// The Solana timelock requires scheduled_time > current_time, so a zero delay is invalid.
+	timelockMinDelay := big.NewInt(0)
+	if family == chainsel.FamilySolana {
+		timelockMinDelay = big.NewInt(1)
+	}
+
 	perChain := map[uint64]deployops.MCMSDeploymentConfigPerChain{
 		selector: {
 			Canceller:        SingleGroupMCMS(),
 			Bypasser:         SingleGroupMCMS(),
 			Proposer:         SingleGroupMCMS(),
-			TimelockMinDelay: big.NewInt(0),
+			TimelockMinDelay: timelockMinDelay,
 			Qualifier:        ptr.String(qualifier),
 			ContractVersion:  contractVersion,
 		},

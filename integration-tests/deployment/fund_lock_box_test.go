@@ -164,6 +164,7 @@ func (f fundLockBoxTestEnv) dripTimelock(t *testing.T, n int) {
 // from) and verifies each receives its deposit. It also confirms the timelock is authorized as a
 // caller and that a second run is idempotent (no duplicate authorize op).
 func TestFundLockBox_SiloedAndUnsiloed(t *testing.T) {
+	t.Parallel()
 	f := setupFundLockBoxEnv(t)
 	chain := f.env.BlockChains.EVMChains()[f.chainSel]
 
@@ -254,6 +255,7 @@ func TestFundLockBox_SiloedAndUnsiloed(t *testing.T) {
 }
 
 func TestFundLockBox_KindValidation(t *testing.T) {
+	t.Parallel()
 	f := setupFundLockBoxEnv(t)
 	f.dripTimelock(t, 3)
 
@@ -317,6 +319,7 @@ func TestFundLockBox_KindValidation(t *testing.T) {
 
 // TestFundLockBox_VerifyPreconditions covers the input validation rules.
 func TestFundLockBox_VerifyPreconditions(t *testing.T) {
+	t.Parallel()
 	chainSel := chainsel.TEST_90000001.Selector
 	e, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{chainSel}))
 	require.NoError(t, err)

@@ -100,6 +100,7 @@ func attachLegacyV1_2_0Pool(
 }
 
 func TestV1_2_0Adapter_ResolvesLaneStateThroughFrontingProxy(t *testing.T) {
+	t.Parallel()
 	s := setupLegacyConnectedBnMPair(t, cciputils.Version_1_5_0)
 	e, selA, selB := s.env, s.selA, s.selB
 
@@ -152,6 +153,7 @@ func TestV1_2_0Adapter_ResolvesLaneStateThroughFrontingProxy(t *testing.T) {
 }
 
 func TestV1_2_0Adapter_RejectsPoolNotBehindAProxy(t *testing.T) {
+	t.Parallel()
 	s := setupLegacyConnectedBnMPair(t, cciputils.Version_1_5_0)
 	e, selA := s.env, s.selA
 	chainA := e.BlockChains.EVMChains()[selA]
@@ -174,6 +176,7 @@ func TestV1_2_0Adapter_RejectsPoolNotBehindAProxy(t *testing.T) {
 }
 
 func TestTokenExpansionMigration_LegacyV1_2_0BehindProxy_ToV2_0_0(t *testing.T) {
+	t.Parallel()
 	const newPoolQualA = "MIG120_NEW_POOL_A"
 
 	s := setupLegacyConnectedBnMPair(t, cciputils.Version_1_5_0)

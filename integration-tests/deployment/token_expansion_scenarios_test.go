@@ -272,6 +272,7 @@ func assertPoolNotConnected(t *testing.T, pool poolContract) {
 // ---------------------------------------------------------------------------
 
 func TestTokenExpansionScenariosEVM(t *testing.T) {
+	t.Parallel()
 	env, selA, selB := setupEVMOnlyEnv(t)
 	evmAdapter := evmseqV1_6_0.EVMAdapter{}
 
@@ -1326,6 +1327,7 @@ func TestTokenExpansionScenariosEVM(t *testing.T) {
 // --------------------------------------------------------------------------------------------------
 
 func TestTokenExpansionScenariosSolana(t *testing.T) {
+	t.Parallel()
 	newChainSel := chainsel.TEST_90000002.Selector
 	evmChainSel := chainsel.TEST_90000001.Selector
 	solChainSel := chainsel.SOLANA_DEVNET.Selector
@@ -2829,6 +2831,7 @@ func TestTokenExpansionScenariosSolana(t *testing.T) {
 // request that wrongly failed due to this issue.
 // ---------------------------------------------------------------------------
 func TestSolanaCrossFamilyTokenExpansion_thirdPartyPendingTAR(t *testing.T) {
+	t.Parallel()
 	// Helper consts
 	const (
 		RateLimitAdminEVM = "0x8C245711032b426945D04Df60c28DF04d30c15eB"

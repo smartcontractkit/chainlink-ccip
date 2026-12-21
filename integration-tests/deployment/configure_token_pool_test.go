@@ -43,6 +43,7 @@ import (
 )
 
 func TestConfigureTokenPool_VerifyPreconditions(t *testing.T) {
+	t.Parallel()
 	sel := chainsel.TEST_90000001.Selector
 	dst := chainsel.TEST_90000002.Selector
 	env, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{sel}))
@@ -319,6 +320,7 @@ func setupV2PoolsForConfigureImpl(t *testing.T, tokenSymb string, useMCMS bool) 
 }
 
 func TestConfigureTokenPool_FinalityConfig(t *testing.T) {
+	t.Parallel()
 	tc := setupV2PoolsForConfigureImpl(t, "CTP_FIN", false)
 
 	// Sanity: initial finality config comes from deployment.
@@ -353,6 +355,7 @@ func TestConfigureTokenPool_FinalityConfig(t *testing.T) {
 }
 
 func TestConfigureTokenPool_Admins(t *testing.T) {
+	t.Parallel()
 	tc := setupV2PoolsForConfigureImpl(t, "CTP_ADM", false)
 
 	newRateLimitAdmin := "0x1111111111111111111111111111111111111111"
@@ -431,6 +434,7 @@ func TestConfigureTokenPool_Admins(t *testing.T) {
 }
 
 func TestConfigureTokenPool_Router(t *testing.T) {
+	t.Parallel()
 	tc := setupV2PoolsForConfigureImpl(t, "CTP_RTR", false)
 
 	pool, err := tokenpoolV2_0_0.NewTokenPool(tc.poolA, tc.clientA)
@@ -495,6 +499,7 @@ func TestConfigureTokenPool_Router(t *testing.T) {
 }
 
 func TestConfigureTokenPool_Admins_PreV2(t *testing.T) {
+	t.Parallel()
 	t.Run("v1_5_1", func(t *testing.T) { testConfigureTokenPoolAdminsPreV2(t, cciputils.Version_1_5_1) })
 	t.Run("v1_6_1", func(t *testing.T) { testConfigureTokenPoolAdminsPreV2(t, cciputils.Version_1_6_1) })
 }
@@ -574,6 +579,7 @@ func getRateLimitAdminPreV2(t *testing.T, version *semver.Version, address commo
 }
 
 func TestConfigureTokenPool_Router_PreV2(t *testing.T) {
+	t.Parallel()
 	t.Run("v1_5_1", func(t *testing.T) { testConfigureTokenPoolRouterPreV2(t, cciputils.Version_1_5_1) })
 	t.Run("v1_6_1", func(t *testing.T) { testConfigureTokenPoolRouterPreV2(t, cciputils.Version_1_6_1) })
 }
@@ -636,6 +642,7 @@ func getRouterPreV2(t *testing.T, version *semver.Version, address common.Addres
 }
 
 func TestConfigureTokenPool_FeeConfig_PreV2(t *testing.T) {
+	t.Parallel()
 	t.Run("v1_5_1", func(t *testing.T) { testConfigureTokenPoolFeeConfigPreV2(t, cciputils.Version_1_5_1) })
 	t.Run("v1_6_1", func(t *testing.T) { testConfigureTokenPoolFeeConfigPreV2(t, cciputils.Version_1_6_1) })
 }
@@ -686,6 +693,7 @@ func testConfigureTokenPoolFeeConfigPreV2(t *testing.T, version *semver.Version)
 }
 
 func TestConfigureTokenPool_UnsupportedFields_PreV2(t *testing.T) {
+	t.Parallel()
 	t.Run("v1_5_1", func(t *testing.T) { testConfigureTokenPoolUnsupportedFieldsPreV2(t, cciputils.Version_1_5_1) })
 	t.Run("v1_6_1", func(t *testing.T) { testConfigureTokenPoolUnsupportedFieldsPreV2(t, cciputils.Version_1_6_1) })
 }
@@ -727,6 +735,7 @@ func testConfigureTokenPoolUnsupportedFieldsPreV2(t *testing.T, version *semver.
 }
 
 func TestConfigureTokenPool_FeeConfig(t *testing.T) {
+	t.Parallel()
 	tc := setupV2PoolsForConfigureImpl(t, "CTP_FEE", false)
 
 	// First apply: enable a fee config on the A→B lane. On-chain config starts disabled
@@ -789,6 +798,7 @@ func TestConfigureTokenPool_FeeConfig(t *testing.T) {
 }
 
 func TestConfigureTokenPool_CombinedUpdate(t *testing.T) {
+	t.Parallel()
 	tc := setupV2PoolsForConfigureImpl(t, "CTP_ALL", false)
 
 	admin := "0x3333333333333333333333333333333333333333"
@@ -861,6 +871,7 @@ func TestConfigureTokenPool_CombinedUpdate(t *testing.T) {
 }
 
 func TestConfigureTokenPool_MCMSOwnedPool(t *testing.T) {
+	t.Parallel()
 	tc := setupV2PoolsForConfigureImpl(t, "CTP_MCMS", true)
 
 	newCfg := finality.Config{BlockDepth: 9}
@@ -1007,6 +1018,7 @@ func solanaPoolRateLimitAdmin(t *testing.T, chain solchain.Chain, poolProgramID 
 }
 
 func TestConfigureTokenPool_Admins_Solana(t *testing.T) {
+	t.Parallel()
 	env, bnm, lnr := setupSolanaPoolsForConfigure(t) // helper from Step 6
 
 	for _, tc := range []struct {
@@ -1085,6 +1097,7 @@ func solanaApiPoolRef(t *testing.T, pool solanaPoolFixture) datastore.AddressRef
 }
 
 func TestConfigureTokenPool_UnsupportedFields_Solana(t *testing.T) {
+	t.Parallel()
 	env, bnm, _ := setupSolanaPoolsForConfigure(t)
 	apiPoolRef := solanaApiPoolRef(t, bnm)
 	feeAdmin := solana.NewWallet().PublicKey().String()
@@ -1137,6 +1150,7 @@ func TestConfigureTokenPool_UnsupportedFields_Solana(t *testing.T) {
 }
 
 func TestConfigureTokenPool_FeeConfig_Solana(t *testing.T) {
+	t.Parallel()
 	env, bnm, _ := setupSolanaPoolsForConfigure(t)
 	apiPoolRef := solanaApiPoolRef(t, bnm)
 	remote := chainsel.TEST_90000002.Selector // the EVM chain from the helper's env

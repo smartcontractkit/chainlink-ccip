@@ -50,6 +50,19 @@ import (
 	"github.com/smartcontractkit/chainlink-ccip/deployment/v2_0_0/offchain"
 )
 
+func timelockMinDelayForSelector(t *testing.T, selector uint64) *big.Int {
+	t.Helper()
+
+	family, err := chain_selectors.GetSelectorFamily(selector)
+	require.NoError(t, err)
+
+	// The Solana timelock requires scheduled_time > current_time, so a zero delay is invalid.
+	if family == chain_selectors.FamilySolana {
+		return big.NewInt(1)
+	}
+	return big.NewInt(0)
+}
+
 func DeployMCMS(t *testing.T, e *cldf_deployment.Environment, selector uint64, qualifiers []string) {
 	dReg := mcmsapi.GetRegistry()
 	version := semver.MustParse("1.6.0")
@@ -64,7 +77,7 @@ func DeployMCMS(t *testing.T, e *cldf_deployment.Environment, selector uint64, q
 					Canceller:        testhelpers.SingleGroupMCMS(),
 					Bypasser:         testhelpers.SingleGroupMCMS(),
 					Proposer:         testhelpers.SingleGroupMCMS(),
-					TimelockMinDelay: big.NewInt(0),
+					TimelockMinDelay: timelockMinDelayForSelector(t, selector),
 					Qualifier:        ptr.String(qualifier),
 				},
 			},
@@ -83,7 +96,7 @@ func DeployMCMS(t *testing.T, e *cldf_deployment.Environment, selector uint64, q
 					Canceller:        testhelpers.SingleGroupMCMS(),
 					Bypasser:         testhelpers.SingleGroupMCMS(),
 					Proposer:         testhelpers.SingleGroupMCMS(),
-					TimelockMinDelay: big.NewInt(0),
+					TimelockMinDelay: timelockMinDelayForSelector(t, selector),
 					Qualifier:        ptr.String(qualifier),
 				},
 			},

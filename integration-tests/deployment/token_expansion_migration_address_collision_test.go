@@ -39,6 +39,7 @@ import (
 // chain and none for the other. With the chain selector in the input this must be exactly one
 // reverse-propagation op for B and one for C.
 func TestTokenExpansionMigration_AddressCollisionReversePropagation(t *testing.T) {
+	t.Parallel()
 	selA := chainsel.TEST_90000001.Selector
 	selB := chainsel.TEST_90000002.Selector
 	selC := chainsel.TEST_90000003.Selector

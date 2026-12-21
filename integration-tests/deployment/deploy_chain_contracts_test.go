@@ -1,7 +1,9 @@
 package deployment
 
 import (
+	"context"
 	"math/big"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -31,7 +33,12 @@ import (
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/mcms"
 )
 
-var solanaResolverOnce sync.Once
+var (
+	solanaResolverOnce sync.Once
+	solanaProgramsOnce sync.Once
+	solanaProgramsDir  string
+	solanaProgramsErr  error
+)
 
 // registerLegacySolanaResolvers registers the legacy (v1.6) Solana family-keyed resolvers for the
 // integration-test binary. They are no longer registered by their package inits; the v2
@@ -258,6 +265,25 @@ var solanaContracts = map[string]datastore.ContractType{
 	"test_ccip_receiver":     datastore.ContractType("TestReceiver"),
 }
 
+func cachedSolanaProgramsDir() (string, error) {
+	solanaProgramsOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "solana-ccip-programs-*")
+		if err != nil {
+			solanaProgramsErr = err
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		if err = utils.DownloadSolanaCCIPProgramArtifacts(ctx, dir, utils.VersionToShortCommitSHA[utils.VersionSolanaV1_6_0]); err != nil {
+			_ = os.RemoveAll(dir)
+			solanaProgramsErr = err
+			return
+		}
+		solanaProgramsDir = dir
+	})
+	return solanaProgramsDir, solanaProgramsErr
+}
+
 func PreloadSolanaEnvironment(t *testing.T, chainSelector uint64) (string, *datastore.MemoryDataStore, error) {
 	// NOTE: each chain usually has only one token admin registry, so there should only be one
 	// way to resolve that contract and hence one TokenAdminRegistryManager registration per chain
@@ -278,12 +304,11 @@ func PreloadSolanaEnvironment(t *testing.T, chainSelector uint64) (string, *data
 
 	registerLegacySolanaResolvers()
 
-	programsPath := t.TempDir()
-	ds := datastore.NewMemoryDataStore()
-	err := utils.DownloadSolanaCCIPProgramArtifacts(t.Context(), programsPath, utils.VersionToShortCommitSHA[utils.VersionSolanaV1_6_0])
+	programsPath, err := cachedSolanaProgramsDir()
 	if err != nil {
 		return "", nil, err
 	}
+	ds := datastore.NewMemoryDataStore()
 	err = populateDatastore(ds.AddressRefStore, solanaContracts, semver.MustParse("1.6.0"), "", chainSelector)
 	if err != nil {
 		return "", nil, err

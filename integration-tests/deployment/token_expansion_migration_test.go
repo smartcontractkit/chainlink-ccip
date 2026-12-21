@@ -134,6 +134,7 @@ type autoMigrateUpgradeOpts struct {
 // append. The v1_5_0_plain cases start from the plain (non-proxy) BurnMintTokenPool 1.5.0, which
 // shares that ABI but is a distinct contract - they are what pin its upgrade path.
 func TestTokenExpansionMigration_AutoMigrate(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name           string
 		oldPoolVersion *semver.Version
@@ -244,6 +245,7 @@ func TestTokenExpansionMigration_AutoMigrate(t *testing.T) {
 // invoke ConfigureTokenPoolForRemoteChains directly with an empty RemoteChains so the active
 // pool's supported chain (B) is missing.
 func TestTokenExpansionMigration_RequiresAllChainsWithoutAutoMigrate(t *testing.T) {
+	t.Parallel()
 	s := setupLegacyConnectedBnMPair(t, cciputils.Version_1_5_1)
 	_, err := cldf_ops.ExecuteSequence(
 		s.env.OperationsBundle,
@@ -265,6 +267,7 @@ func TestTokenExpansionMigration_RequiresAllChainsWithoutAutoMigrate(t *testing.
 // pool in TAR is already the v2 pool being configured, RemoteChains may list only new remotes and
 // must not be rejected for omitting chains the pool already supports.
 func TestTokenExpansionMigration_ExtendPoolDoesNotRequireAllRemotes(t *testing.T) {
+	t.Parallel()
 	const newPoolQualA = "MIG_EXTEND_NEW_POOL_A"
 
 	s := setupLegacyConnectedBnMPair(t, cciputils.Version_1_6_1)
@@ -724,6 +727,7 @@ func runAutoMigrateUpgrade(t *testing.T, oldPoolVersion *semver.Version, opts *a
 // the standalone MigrateLockReleasePoolLiquidity changeset through real MCMS). The cleanup phase
 // exercises moving funds into a timelock-owned lockbox, where the add-auth step routes through MCMS.
 func TestTokenExpansionMigration_LiquidityMigration(t *testing.T) {
+	t.Parallel()
 	const (
 		totalLiquidity = 1
 		oldPoolQual    = "MIG_LNR_A_V1"
@@ -1251,6 +1255,7 @@ func setupIncrementalMigrationWeb(t *testing.T) incrementalMigrationWeb {
 // shape: reverse-propagation is expected to keep every already-migrated active v2 pools' accept
 // lists up to date (A2 should learn B2 and C2 as remote pools).
 func TestTokenExpansionMigration_IncrementalMigration(t *testing.T) {
+	t.Parallel()
 	web := setupIncrementalMigrationWeb(t)
 	e := web.e
 	tokenRefA, tokenRefB, tokenRefC := web.tokenA, web.tokenB, web.tokenC

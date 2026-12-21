@@ -97,6 +97,7 @@ func rmnOwnershipTransferInput(selectors []uint64, timelockAddrs map[uint64]stri
 }
 
 func TestFastCurseSolanaAndEVM(t *testing.T) {
+	t.Parallel()
 	chain1 := chainsel.TEST_90000001.Selector
 	chain2 := chainsel.TEST_90000002.Selector
 	programsPath, dstr, err := PreloadSolanaEnvironment(t, chainsel.SOLANA_MAINNET.Selector)
@@ -231,14 +232,14 @@ func TestFastCurseSolanaAndEVM(t *testing.T) {
 				Canceller:        testhelpers.SingleGroupMCMS(),
 				Bypasser:         testhelpers.SingleGroupMCMS(),
 				Proposer:         testhelpers.SingleGroupMCMS(),
-				TimelockMinDelay: big.NewInt(0),
+				TimelockMinDelay: timelockMinDelayForSelector(t, chain1),
 				Qualifier:        ptr.String(deploymentutils.CLLQualifier),
 			},
 			chain2: {
 				Canceller:        testhelpers.SingleGroupMCMS(),
 				Bypasser:         testhelpers.SingleGroupMCMS(),
 				Proposer:         testhelpers.SingleGroupMCMS(),
-				TimelockMinDelay: big.NewInt(0),
+				TimelockMinDelay: timelockMinDelayForSelector(t, chain2),
 				Qualifier:        ptr.String(deploymentutils.CLLQualifier),
 			},
 		},

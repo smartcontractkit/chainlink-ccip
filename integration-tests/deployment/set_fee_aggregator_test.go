@@ -23,6 +23,7 @@ import (
 )
 
 func TestSetFeeAggregatorEVM_V1_6_0(t *testing.T) {
+	t.Parallel()
 	evmSel := chainsel.TEST_90000001.Selector
 
 	env, err := environment.New(t.Context(),
@@ -127,6 +128,7 @@ func TestSetFeeAggregatorEVM_V1_6_0(t *testing.T) {
 }
 
 func TestSetFeeAggregatorSolana_V1_6_0(t *testing.T) {
+	t.Parallel()
 	solSel := chainsel.SOLANA_DEVNET.Selector
 
 	programsPath, ds, err := PreloadSolanaEnvironment(t, solSel)
@@ -184,6 +186,7 @@ func TestSetFeeAggregatorSolana_V1_6_0(t *testing.T) {
 }
 
 func TestSetFeeAggregator_ValidationErrors(t *testing.T) {
+	t.Parallel()
 	evmSel := chainsel.TEST_90000001.Selector
 
 	env, err := environment.New(t.Context(),

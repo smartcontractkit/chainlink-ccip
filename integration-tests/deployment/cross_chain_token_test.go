@@ -72,6 +72,7 @@ func DeployCrossChainTokenEVM(t *testing.T, env *cldf_deployment.Environment, se
 // BURN_MINT_ADMIN from deploy, the deployer's DEFAULT_ADMIN is handed to the external admin, and
 // the pool's mint/burn roles are granted via MCMS by the timelock.
 func TestCrossChainTokenTokenExpansion(t *testing.T) {
+	t.Parallel()
 	selector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(),
 		environment.WithEVMSimulatedWithConfig(t,
@@ -155,6 +156,7 @@ func TestCrossChainTokenTokenExpansion(t *testing.T) {
 // is configured: the CLL timelock holds BURN_MINT_ADMIN from deploy and accepts DEFAULT_ADMIN, so
 // it ends up with uniform custody and the deployer holds nothing.
 func TestCrossChainTokenTokenExpansionTimelockAdmin(t *testing.T) {
+	t.Parallel()
 	selector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(),
 		environment.WithEVMSimulatedWithConfig(t,
@@ -232,6 +234,7 @@ func TestCrossChainTokenTokenExpansionTimelockAdmin(t *testing.T) {
 // that separates the burn/mint admin role from DEFAULT_ADMIN_ROLE, begins a DEFAULT_ADMIN transfer
 // to the fallback as well as revoking the burn/mint admin role, and is idempotent.
 func TestCrossChainTokenRevokeHandsOverDefaultAdmin(t *testing.T) {
+	t.Parallel()
 	selector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(),
 		environment.WithEVMSimulatedWithConfig(t,
@@ -296,6 +299,7 @@ func TestCrossChainTokenRevokeHandsOverDefaultAdmin(t *testing.T) {
 // not overwrite an in-flight DEFAULT_ADMIN transfer to a different address: on the customer path a
 // pending transfer to the customer must survive a revoke that passes a different fallback.
 func TestCrossChainTokenRevokeDoesNotClobberPendingTransfer(t *testing.T) {
+	t.Parallel()
 	selector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(),
 		environment.WithEVMSimulatedWithConfig(t,

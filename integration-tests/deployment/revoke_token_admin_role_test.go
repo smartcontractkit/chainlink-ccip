@@ -25,6 +25,7 @@ import (
 )
 
 func TestRevokeTokenAdminRoleVerifyPreconditions(t *testing.T) {
+	t.Parallel()
 	chainSelector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{chainSelector}))
 	require.NoError(t, err)
@@ -136,6 +137,7 @@ func TestRevokeTokenAdminRoleVerifyPreconditions(t *testing.T) {
 }
 
 func TestRevokeTokenAdminRoleTimelock(t *testing.T) {
+	t.Parallel()
 	// Setup environment
 	selector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(),
@@ -320,6 +322,7 @@ func TestRevokeTokenAdminRoleTimelock(t *testing.T) {
 }
 
 func TestRevokeTokenAdminRoleDeployer(t *testing.T) {
+	t.Parallel()
 	// Setup environment
 	selector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(),
@@ -383,6 +386,7 @@ func TestRevokeTokenAdminRoleDeployer(t *testing.T) {
 // would fall back to the deployer even when a timelock is configured but holds no admin role. In
 // that case the revoke must be a no-op rather than stripping the token's last admin.
 func TestRevokeTokenAdminRoleSoleDeployerAdmin(t *testing.T) {
+	t.Parallel()
 	selector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(),
 		environment.WithEVMSimulatedWithConfig(t,
@@ -441,6 +445,7 @@ func TestRevokeTokenAdminRoleSoleDeployerAdmin(t *testing.T) {
 // token types whose revocable role is DEFAULT_ADMIN_ROLE: when the revoke target holds no role, the
 // revoke is skipped but the FallbackAddress is still granted the admin role.
 func TestRevokeTokenAdminRoleFallbackGrantWhenTargetLacksRole(t *testing.T) {
+	t.Parallel()
 	selector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(),
 		environment.WithEVMSimulatedWithConfig(t,

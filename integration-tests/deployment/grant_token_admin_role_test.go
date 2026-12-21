@@ -25,6 +25,7 @@ import (
 )
 
 func TestGrantTokenAdminRoleVerifyPreconditions(t *testing.T) {
+	t.Parallel()
 	chainSelector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{chainSelector}))
 	require.NoError(t, err)
@@ -153,6 +154,7 @@ func TestGrantTokenAdminRoleVerifyPreconditions(t *testing.T) {
 }
 
 func TestGrantTokenAdminRoleTimelock(t *testing.T) {
+	t.Parallel()
 	selector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(),
 		environment.WithEVMSimulatedWithConfig(t,
@@ -243,6 +245,7 @@ func TestGrantTokenAdminRoleTimelock(t *testing.T) {
 }
 
 func TestGrantTokenAdminRoleDeployer(t *testing.T) {
+	t.Parallel()
 	selector := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(),
 		environment.WithEVMSimulatedWithConfig(t,

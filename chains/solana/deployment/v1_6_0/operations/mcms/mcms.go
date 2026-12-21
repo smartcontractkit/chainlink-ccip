@@ -744,7 +744,10 @@ func transferToTimelockSolanaOp(b operations.Bundle, deps Deps, in TransferToTim
 		}
 		out = append(out, transferBatch)
 	} else {
-		err = solChain.Confirm([]solana.Instruction{transferInstruction})
+		// Use the confirmed commitment (same as the MCMS executor) rather than the legacy
+		// finalized-commitment Confirm helper. A subsequent step may simulate against the
+		// confirmed bank immediately after this transaction and would otherwise observe stale state.
+		err = solChain.SendAndConfirm(b.GetContext(), []solana.Instruction{transferInstruction})
 		if err != nil {
 			return out, fmt.Errorf("failed to confirm instruction: %w", err)
 		}
@@ -777,7 +780,10 @@ func acceptOwnershipTimelockSolanaOp(b operations.Bundle, deps Deps, in Transfer
 		}
 		out = append(out, acceptBatch)
 	} else {
-		err = solChain.Confirm([]solana.Instruction{acceptInstruction})
+		// Use the confirmed commitment (same as the MCMS executor) rather than the legacy
+		// finalized-commitment Confirm helper. A preceding MCMS timelock execution confirms at
+		// the confirmed commitment, so finalized preflight can still see stale account state.
+		err = solChain.SendAndConfirm(b.GetContext(), []solana.Instruction{acceptInstruction})
 		if err != nil {
 			return out, fmt.Errorf("failed to confirm instruction: %w", err)
 		}

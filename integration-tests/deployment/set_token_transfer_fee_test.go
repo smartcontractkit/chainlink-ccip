@@ -31,6 +31,7 @@ import (
 )
 
 func TestSetTokenTransferFeeV1_6_0(t *testing.T) {
+	t.Parallel()
 	// Define source and destination chain selectors
 	src := chainsel.SOLANA_DEVNET.Selector
 	dst := chainsel.TEST_90000002.Selector
@@ -506,6 +507,7 @@ func TestSetTokenTransferFeeV2_0_0(t *testing.T) {
 // integration tests compare the on-chain result against this same helper, so without an explicit table
 // a wrong value (e.g. a reordered rule, or a dropped testnet-Ethereum case) would still pass.
 func TestGetDefaultChainAgnosticTokenTransferFeeConfig(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		src  uint64

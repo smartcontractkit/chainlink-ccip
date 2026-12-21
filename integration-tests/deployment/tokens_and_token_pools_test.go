@@ -54,6 +54,7 @@ import (
 )
 
 func TestTokensAndTokenPools(t *testing.T) {
+	t.Parallel()
 	// Define chains
 	evmChainSelA := chainsel.TEST_90000001.Selector
 	evmChainSelB := chainsel.TEST_90000002.Selector
@@ -1429,6 +1430,7 @@ func TestTokensAndTokenPools(t *testing.T) {
 }
 
 func TestTryNormalizeAddressRef(t *testing.T) {
+	t.Parallel()
 	// The Solana subtests need a registered Solana address normalizer; this test does not call
 	// PreloadSolanaEnvironment, so register the legacy resolvers directly.
 	registerLegacySolanaResolvers()

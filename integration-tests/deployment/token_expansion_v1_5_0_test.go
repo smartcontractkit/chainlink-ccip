@@ -34,6 +34,7 @@ import (
 //     silently skipped: the pipeline still reports success and transfers fail only at execution
 //     time, so this is the assertion that pins the fix.
 func TestTokenExpansion_V1_5_0_ProxyPool(t *testing.T) {
+	t.Parallel()
 	s := setupLegacyConnectedBnMPair(t, cciputils.Version_1_5_0)
 
 	chainA := s.env.BlockChains.EVMChains()[s.selA]
@@ -128,6 +129,7 @@ func TestTokenExpansion_V1_5_0_ProxyPool(t *testing.T) {
 //     must not be caught by utils.IsBurnMintPoolType, or every lock-release deployment would
 //     start handing out mint authority it has no use for.
 func TestTokenExpansion_V1_5_0_LockReleaseProxyPool(t *testing.T) {
+	t.Parallel()
 	acceptLiquidity := true
 	s := setupLegacyConnectedPair(t, cciputils.Version_1_5_0, legacyPairSpec{
 		poolType:        cciputils.LockReleaseTokenPoolAndProxy,
@@ -213,6 +215,7 @@ func TestTokenExpansion_V1_5_0_LockReleaseProxyPool(t *testing.T) {
 // own binding, because that is the binding the adapter uses against them - reading through it here
 // is what proves the shared surface really covers the plain pools.
 func TestTokenExpansion_V1_5_0_PlainPools(t *testing.T) {
+	t.Parallel()
 	acceptLiquidity := true
 	cases := []struct {
 		name           string
@@ -327,6 +330,7 @@ func TestTokenExpansion_V1_5_0_PlainPools(t *testing.T) {
 // bytes). The slot must read back empty (not a zero-address pool) while the chain stays supported,
 // and A is unregistered from its TAR because it is the active pool.
 func TestRemoveRemotePools_V1_5_0_Deactivate(t *testing.T) {
+	t.Parallel()
 	s := setupLegacyConnectedBnMPair(t, cciputils.Version_1_5_0)
 	opts := &bind.CallOpts{Context: t.Context()}
 	chainA := s.env.BlockChains.EVMChains()[s.selA]
@@ -377,6 +381,7 @@ func TestRemoveRemotePools_V1_5_0_Deactivate(t *testing.T) {
 // TestRemoveRemotePools_V1_5_0_DeactivateRawEncodedSlots covers v1.5.0 slots holding the raw 20-byte
 // form of the remote pool instead of the usual 32-byte padded form: deactivate clears both slots.
 func TestRemoveRemotePools_V1_5_0_DeactivateRawEncodedSlots(t *testing.T) {
+	t.Parallel()
 	s := setupLegacyConnectedBnMPair(t, cciputils.Version_1_5_0)
 	opts := &bind.CallOpts{Context: t.Context()}
 	chainA := s.env.BlockChains.EVMChains()[s.selA]

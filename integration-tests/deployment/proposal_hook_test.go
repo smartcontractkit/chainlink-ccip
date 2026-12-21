@@ -69,6 +69,7 @@ func writeDomainDataStore(t *testing.T, dom domain.Domain, envName string, ds da
 }
 
 func TestProposalHookForCCIPSend(t *testing.T) {
+	t.Parallel()
 	chains := []uint64{
 		chain_selectors.ETHEREUM_MAINNET.Selector,
 		chain_selectors.AVALANCHE_MAINNET.Selector,

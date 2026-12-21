@@ -30,6 +30,7 @@ import (
 )
 
 func TestRemoveRemotePools_VerifyPreconditions(t *testing.T) {
+	t.Parallel()
 	sel := chainsel.TEST_90000001.Selector
 	dst := chainsel.TEST_90000002.Selector
 	env, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{sel}))
@@ -272,6 +273,7 @@ func TestRemoveRemotePools_VerifyPreconditions(t *testing.T) {
 // its own and alongside deactivate; those combinations fail only when the adapter cannot wipe, which
 // is a planning-time concern, not a verify one.
 func TestRemoveRemotePools_VerifyAcceptsWipeChainConfigs(t *testing.T) {
+	t.Parallel()
 	sel := chainsel.TEST_90000001.Selector
 	env, err := environment.New(t.Context(), environment.WithEVMSimulated(t, []uint64{sel}))
 	require.NoError(t, err)
@@ -305,6 +307,7 @@ func TestRemoveRemotePools_VerifyAcceptsWipeChainConfigs(t *testing.T) {
 // TestRemoveRemotePools_V2 removes a remote pool from a v2.0.0 pool and verifies the on-chain
 // state, then confirms that removing an already-removed pool is skipped with a warning.
 func TestRemoveRemotePools_V2(t *testing.T) {
+	t.Parallel()
 	tc := setupV2PoolsForConfigureImpl(t, "RRP_V2", false)
 
 	// Sanity: pool A is connected to B.
@@ -338,6 +341,7 @@ func TestRemoveRemotePools_V2(t *testing.T) {
 
 // TestRemoveRemotePools_PreV2 exercises remote pool removal on v1.5.1 and v1.6.1 pools.
 func TestRemoveRemotePools_PreV2(t *testing.T) {
+	t.Parallel()
 	t.Run("v1_5_1", func(t *testing.T) { testRemoveRemotePoolsPreV2(t, cciputils.Version_1_5_1) })
 	t.Run("v1_6_1", func(t *testing.T) { testRemoveRemotePoolsPreV2(t, cciputils.Version_1_6_1) })
 }
@@ -467,6 +471,7 @@ func setupV2PoolsForRemoveRemotePools(t *testing.T) removeRemotePoolsTestEnv {
 // the untouched remote pool remains configured. It then verifies that removing a remote pool
 // address that is not configured (a non-existent address) is skipped with a warning.
 func TestRemoveRemotePools_PartialRemoval(t *testing.T) {
+	t.Parallel()
 	env := setupV2PoolsForRemoveRemotePools(t)
 
 	poolA, err := tokenpoolV2_0_0.NewTokenPool(env.poolA, env.env.BlockChains.EVMChains()[env.selA].Client)
@@ -518,6 +523,7 @@ func TestRemoveRemotePools_PartialRemoval(t *testing.T) {
 }
 
 func TestRemoveRemotePools_AllRemotes(t *testing.T) {
+	t.Parallel()
 	env := setupV2PoolsForRemoveRemotePools(t)
 
 	poolA, err := tokenpoolV2_0_0.NewTokenPool(env.poolA, env.env.BlockChains.EVMChains()[env.selA].Client)
@@ -549,6 +555,7 @@ func TestRemoveRemotePools_AllRemotes(t *testing.T) {
 }
 
 func TestRemoveRemotePools_Bidirectional(t *testing.T) {
+	t.Parallel()
 	env := setupV2PoolsForRemoveRemotePools(t)
 
 	poolA, err := tokenpoolV2_0_0.NewTokenPool(env.poolA, env.env.BlockChains.EVMChains()[env.selA].Client)
@@ -589,6 +596,7 @@ func TestRemoveRemotePools_Bidirectional(t *testing.T) {
 }
 
 func TestRemoveRemotePools_Deactivate(t *testing.T) {
+	t.Parallel()
 	env := setupV2PoolsForRemoveRemotePools(t)
 
 	poolA, err := tokenpoolV2_0_0.NewTokenPool(env.poolA, env.env.BlockChains.EVMChains()[env.selA].Client)
@@ -634,6 +642,7 @@ func TestRemoveRemotePools_Deactivate(t *testing.T) {
 }
 
 func TestRemoveRemotePools_DeactivateSkipsUnregisterWhenActivePoolEmpty(t *testing.T) {
+	t.Parallel()
 	env := setupV2PoolsForRemoveRemotePools(t)
 
 	input := tokensapi.RemoveRemotePoolsInput{
@@ -668,6 +677,7 @@ func TestRemoveRemotePools_DeactivateSkipsUnregisterWhenActivePoolEmpty(t *testi
 // which copied A1 during the peer's own upgrade (B2, C2). Deactivating A1 must remove it from all
 // four, while leaving A2's pairings and the TAR entry (which points to A2) untouched.
 func TestRemoveRemotePools_DeactivateRetiredPoolAfterPeerUpgrade(t *testing.T) {
+	t.Parallel()
 	web := setupIncrementalMigrationWeb(t)
 	env := web.e
 
@@ -736,6 +746,7 @@ func TestRemoveRemotePools_DeactivateRetiredPoolAfterPeerUpgrade(t *testing.T) {
 // re-run of deactivate(A) skips B (already clean), cleans C, then runs the forward pass and the TAR
 // unregister.
 func TestRemoveRemotePools_DeactivateResumesAfterPartialReverse(t *testing.T) {
+	t.Parallel()
 	env := setupV2PoolsForRemoveRemotePools(t)
 	e := env.env
 	remotePools := func(pool common.Address, sel, remoteSel uint64) []common.Address {
@@ -781,6 +792,7 @@ func TestRemoveRemotePools_DeactivateResumesAfterPartialReverse(t *testing.T) {
 // discovery-based re-run can no longer find the peers; the documented recovery is bidirectional with
 // an explicit remotePoolsToRemove, which does not depend on A's remote list.
 func TestRemoveRemotePools_ExplicitModeRecoversDroppedReverse(t *testing.T) {
+	t.Parallel()
 	harness := setupV2PoolsForRemoveRemotePools(t)
 	env := harness.env
 
@@ -822,6 +834,7 @@ func TestRemoveRemotePools_ExplicitModeRecoversDroppedReverse(t *testing.T) {
 // but the pool named by the remote entry is still valid and is cleaned, so the bidirectional
 // removal completes: A drops B and B drops A.
 func TestRemoveRemotePools_BidirectionalCleansNamedPoolWhenPeerHasNoActivePool(t *testing.T) {
+	t.Parallel()
 	harness := setupV2PoolsForRemoveRemotePools(t)
 	env := harness.env
 
@@ -867,6 +880,7 @@ func TestRemoveRemotePools_BidirectionalCleansNamedPoolWhenPeerHasNoActivePool(t
 // bytes). The zero address names no peer pool, so the reverse pass skips it as a target while the
 // forward pass still removes it, and deactivate completes.
 func TestRemoveRemotePools_DeactivateSkipsZeroAddressEntry(t *testing.T) {
+	t.Parallel()
 	harness := setupV2PoolsForRemoveRemotePools(t)
 	env := harness.env
 	remotePools := func(pool common.Address, sel, remoteSel uint64) []common.Address {
@@ -895,6 +909,7 @@ func TestRemoveRemotePools_DeactivateSkipsZeroAddressEntry(t *testing.T) {
 // before writing to any chain, even for peers ordered before the bad entry, and must point the
 // operator at a lane-only removal. After that removal, a re-run completes the teardown.
 func TestRemoveRemotePools_DeactivateUnresolvableEntryWritesNothing(t *testing.T) {
+	t.Parallel()
 	harness := setupV2PoolsForRemoveRemotePools(t)
 	env := harness.env
 	remotePools := func(pool common.Address, sel, remoteSel uint64) []common.Address {
@@ -951,6 +966,7 @@ func TestRemoveRemotePools_DeactivateUnresolvableEntryWritesNothing(t *testing.T
 // TestRemoveRemotePools_SeveralRemotePoolsForOneChain removes two remote pools that A lists for
 // the same remote chain with one explicit entry each, in a single run.
 func TestRemoveRemotePools_SeveralRemotePoolsForOneChain(t *testing.T) {
+	t.Parallel()
 	harness := setupV2PoolsForRemoveRemotePools(t)
 	env := harness.env
 	remotePools := func(pool common.Address, sel, remoteSel uint64) []common.Address {
@@ -980,6 +996,7 @@ func TestRemoveRemotePools_SeveralRemotePoolsForOneChain(t *testing.T) {
 // pool twice: left-padded to 32 bytes and raw 20 bytes (legacy pools may hold either or both). An
 // explicit removal of that address removes both entries.
 func TestRemoveRemotePools_ExplicitRemovesBothEncodings(t *testing.T) {
+	t.Parallel()
 	harness := setupV2PoolsForRemoveRemotePools(t)
 	env := harness.env
 
@@ -1004,6 +1021,7 @@ func TestRemoveRemotePools_ExplicitRemovesBothEncodings(t *testing.T) {
 // padded ones on both the local pool (forward pass) and a peer (reverse pass): deactivate removes
 // every encoding of each pairing.
 func TestRemoveRemotePools_DeactivateRemovesBothEncodings(t *testing.T) {
+	t.Parallel()
 	harness := setupV2PoolsForRemoveRemotePools(t)
 	env := harness.env
 	rawRemotePools := func(pool common.Address, sel, remoteSel uint64) [][]byte {
@@ -1033,6 +1051,7 @@ func TestRemoveRemotePools_DeactivateRemovesBothEncodings(t *testing.T) {
 // load. Deactivate fails before writing anything unless skipUnsupportedPeers is set; with it, the
 // unloaded peer is skipped (and keeps listing A) while the rest of the teardown completes.
 func TestRemoveRemotePools_DeactivateWithUnloadedPeer(t *testing.T) {
+	t.Parallel()
 	harness := setupV2PoolsForRemoveRemotePools(t)
 	fullEnv := harness.env
 	remotePools := func(pool common.Address, sel, remoteSel uint64) []common.Address {
@@ -1118,6 +1137,7 @@ func requirePoolSupports(t *testing.T, pool *tokenpoolV2_0_0.TokenPool, remote u
 // in one run (allRemotes + wipeChainConfigs), then verifies the selector is gone from
 // getSupportedChains() and that a re-run is idempotent.
 func TestRemoveRemotePools_WipeChainConfigs_V2(t *testing.T) {
+	t.Parallel()
 	tc := setupV2PoolsForConfigureImpl(t, "RRP_WIPE_V2", false)
 
 	poolA, err := tokenpoolV2_0_0.NewTokenPool(tc.poolA, tc.clientA)
@@ -1145,6 +1165,7 @@ func TestRemoveRemotePools_WipeChainConfigs_V2(t *testing.T) {
 // lane that already has no remote pool. A pool-only removal leaves the chain supported; a standalone
 // wipeChainConfigs then sweeps the empty lane.
 func TestRemoveRemotePools_WipeChainConfigs_StandaloneSweepsEmptyLanes(t *testing.T) {
+	t.Parallel()
 	tc := setupV2PoolsForConfigureImpl(t, "RRP_WIPE_EMPTY", false)
 
 	poolA, err := tokenpoolV2_0_0.NewTokenPool(tc.poolA, tc.clientA)
@@ -1177,6 +1198,7 @@ func TestRemoveRemotePools_WipeChainConfigs_StandaloneSweepsEmptyLanes(t *testin
 // TestRemoveRemotePools_WipeChainConfigs_Bidirectional tears the lane down on both ends: the forward
 // pass wipes A's config for B, and the reverse pass wipes B's config for A.
 func TestRemoveRemotePools_WipeChainConfigs_Bidirectional(t *testing.T) {
+	t.Parallel()
 	tc := setupV2PoolsForConfigureImpl(t, "RRP_WIPE_BI", false)
 
 	poolA, err := tokenpoolV2_0_0.NewTokenPool(tc.poolA, tc.clientA)
@@ -1201,6 +1223,7 @@ func TestRemoveRemotePools_WipeChainConfigs_Bidirectional(t *testing.T) {
 // TestRemoveRemotePools_WipeChainConfigs_V1_5_0 covers the different v1.5.0 applyChainUpdates shape
 // (single ChainUpdate array with allowed=false and zeroed rate limits).
 func TestRemoveRemotePools_WipeChainConfigs_V1_5_0(t *testing.T) {
+	t.Parallel()
 	pair := setupLegacyConnectedBnMPair(t, cciputils.Version_1_5_0)
 
 	poolA, err := tokenpoolV2_0_0.NewTokenPool(pair.oldPoolAddrA, pair.env.BlockChains.EVMChains()[pair.selA].Client)
@@ -1223,6 +1246,7 @@ func TestRemoveRemotePools_WipeChainConfigs_V1_5_0(t *testing.T) {
 // A's lane to B is wiped but B still lists A. Running B as its own entry removes B's lane to A
 // without needing A's remote token.
 func TestRemoveRemotePools_WipeChainConfigs_PeerEntryRecovery(t *testing.T) {
+	t.Parallel()
 	tc := setupV2PoolsForConfigureImpl(t, "RRP_WIPE_REC", false)
 
 	poolA, err := tokenpoolV2_0_0.NewTokenPool(tc.poolA, tc.clientA)
@@ -1275,6 +1299,7 @@ func setupWipeSplitLane(t *testing.T, tokenSymbol string) (configureTestEnv, *to
 // not treat as equal) and each remove half of a lane. Neither entry empties the lane on its own, but
 // their merged removals do, so the lane is wiped.
 func TestRemoveRemotePools_WipeChainConfigs_SamePoolSplitAcrossEntries(t *testing.T) {
+	t.Parallel()
 	tc, poolA, extraPool := setupWipeSplitLane(t, "RRP_WIPE_SPLIT")
 
 	require.NoError(t, applyRemoveRemotePools(t, tc.env, tokensapi.RemoveRemotePoolsInput{
@@ -1302,6 +1327,7 @@ func TestRemoveRemotePools_WipeChainConfigs_SamePoolSplitAcrossEntries(t *testin
 // wipe), and B's bidirectional entry removes B from A. The merged removals empty A's lane to B, so
 // it is wiped.
 func TestRemoveRemotePools_WipeChainConfigs_LaneEmptiedByAnotherEntrysReversePass(t *testing.T) {
+	t.Parallel()
 	tc, poolA, extraPool := setupWipeSplitLane(t, "RRP_WIPE_REVSPLIT")
 
 	require.NoError(t, applyRemoveRemotePools(t, tc.env, tokensapi.RemoveRemotePoolsInput{
@@ -1329,6 +1355,7 @@ func TestRemoveRemotePools_WipeChainConfigs_LaneEmptiedByAnotherEntrysReversePas
 // must still register A's lane as a wipe candidate even though A's forward pass already queued the
 // removal, so A's emptied lane is wiped whichever entry comes first.
 func TestRemoveRemotePools_WipeChainConfigs_PeerWipeIndependentOfEntryOrder(t *testing.T) {
+	t.Parallel()
 	for _, wipeEntryFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("wipe_entry_first=%v", wipeEntryFirst), func(t *testing.T) {
 			tc := setupV2PoolsForConfigureImpl(t, fmt.Sprintf("RRP_WIPE_ORDER_%v", wipeEntryFirst), false)
@@ -1367,6 +1394,7 @@ func TestRemoveRemotePools_WipeChainConfigs_PeerWipeIndependentOfEntryOrder(t *t
 // pool is gone, so the removal is skipped with a warning), and it counts as emptied, so the lane's
 // chain config is wiped.
 func TestRemoveRemotePools_WipeChainConfigs_RerunExplicitRemovalRetiresNamedLane(t *testing.T) {
+	t.Parallel()
 	tc := setupV2PoolsForConfigureImpl(t, "RRP_WIPE_RERUN", false)
 
 	poolA, err := tokenpoolV2_0_0.NewTokenPool(tc.poolA, tc.clientA)

@@ -98,6 +98,7 @@ func attachLegacyV1_4_0Pool(
 }
 
 func TestTokenExpansionMigration_LegacyV1_4_0BehindProxy_ToV2_0_0(t *testing.T) {
+	t.Parallel()
 	const newPoolQualA = "MIG140_NEW_POOL_A"
 
 	s := setupLegacyConnectedBnMPair(t, cciputils.Version_1_5_0)
@@ -206,6 +207,7 @@ func TestTokenExpansionMigration_LegacyV1_4_0BehindProxy_ToV2_0_0(t *testing.T) 
 }
 
 func TestTokenExpansionMigration_LegacyV1_4_0BehindProxy_TransferAfterCutover(t *testing.T) {
+	t.Parallel()
 	t.Skip("test env is not provisioned to price a token transfer on this lane; router.getFee reverts with bare 0x")
 
 	s := setupLegacyConnectedBnMPair(t, cciputils.Version_1_5_0)

@@ -27,6 +27,7 @@ import (
 )
 
 func TestUpdateFeeQuoterDestsV1_6_0(t *testing.T) {
+	t.Parallel()
 	t.Run("EVM only", testUpdateFQDestsEVMOnly)
 	t.Run("Cross-chain EVM+Solana", testUpdateFQDestsCrossChain)
 }

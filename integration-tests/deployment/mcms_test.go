@@ -28,6 +28,7 @@ import (
 )
 
 func TestUpdateMCMSConfigSolana(t *testing.T) {
+	t.Parallel()
 	programsPath, dstr, err := PreloadSolanaEnvironment(t, chainsel.SOLANA_MAINNET.Selector)
 	require.NoError(t, err, "Failed to set up Solana environment")
 	require.NotNil(t, dstr, "Datastore should be created")

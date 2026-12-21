@@ -45,6 +45,7 @@ var (
 // inbound than the proxy so each direction's "winner" differs, proving the per-direction min is
 // actually applied through the real migration path.
 func TestTokenExpansionMigration_V1_5_0_PreviousPool_V14(t *testing.T) {
+	t.Parallel()
 	s := setupLegacyConnectedBnMPair(t, cciputils.Version_1_5_0)
 	e, selA, selB := s.env, s.selA, s.selB
 	chainA := e.BlockChains.EVMChains()[selA]
@@ -81,6 +82,7 @@ func TestTokenExpansionMigration_V1_5_0_PreviousPool_V14(t *testing.T) {
 // buckets are keyed by the proxy's address (onRamp/offRamp) rather than the remote chain selector,
 // exercising the readV12Limits path instead of readV14Limits.
 func TestTokenExpansionMigration_V1_5_0_PreviousPool_V12(t *testing.T) {
+	t.Parallel()
 	s := setupLegacyConnectedBnMPair(t, cciputils.Version_1_5_0)
 	e, selA, selB := s.env, s.selA, s.selB
 	chainA := e.BlockChains.EVMChains()[selA]
