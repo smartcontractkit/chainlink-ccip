@@ -36,7 +36,7 @@ func TestUpdateMCMSConfigSolana(t *testing.T) {
 		chainsel.SOLANA_MAINNET.Selector,
 	}
 	env, err := environment.New(t.Context(),
-		environment.WithSolanaContainer(t, solanaChains, programsPath, solanaProgramIDs),
+		withLocalSolana(t, solanaChains, programsPath, solanaProgramIDs),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, env, "Environment should be created")

@@ -108,7 +108,7 @@ func TestFastCurseSolanaAndEVM(t *testing.T) {
 	}
 	env, err := environment.New(t.Context(),
 		environment.WithEVMSimulated(t, []uint64{chain1, chain2}),
-		environment.WithSolanaContainer(t, solanaChains, programsPath, solanaProgramIDs),
+		withLocalSolana(t, solanaChains, programsPath, solanaProgramIDs),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, env, "Environment should be created")

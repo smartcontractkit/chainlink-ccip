@@ -243,7 +243,7 @@ func setupEVM2SVMForConnectChains(t *testing.T) (
 	allChains := append(evmChains, solanaChains...)
 	e, err = environment.New(t.Context(),
 		environment.WithEVMSimulated(t, evmChains),
-		environment.WithSolanaContainer(t, solanaChains, programsPath, solanaProgramIDs),
+		withLocalSolana(t, solanaChains, programsPath, solanaProgramIDs),
 	)
 	require.NoError(t, err, "Failed to create test environment")
 	require.NotNil(t, e, "Environment should be created")

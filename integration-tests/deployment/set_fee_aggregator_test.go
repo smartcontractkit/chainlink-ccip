@@ -135,7 +135,7 @@ func TestSetFeeAggregatorSolana_V1_6_0(t *testing.T) {
 	require.NoError(t, err)
 
 	env, err := environment.New(t.Context(),
-		environment.WithSolanaContainer(t, []uint64{solSel}, programsPath, solanaProgramIDs),
+		withLocalSolana(t, []uint64{solSel}, programsPath, solanaProgramIDs),
 	)
 	require.NoError(t, err)
 	env.DataStore = ds.Seal()

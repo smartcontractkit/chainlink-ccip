@@ -74,7 +74,7 @@ func TestTokensAndTokenPools(t *testing.T) {
 	// Setup test environment
 	env, err := environment.New(
 		t.Context(),
-		environment.WithSolanaContainer(t, []uint64{solChainSel}, programsPath, solanaProgramIDs),
+		withLocalSolana(t, []uint64{solChainSel}, programsPath, solanaProgramIDs),
 		environment.WithEVMSimulated(t, []uint64{evmChainSelA, evmChainSelB}),
 	)
 	require.NoError(t, err)

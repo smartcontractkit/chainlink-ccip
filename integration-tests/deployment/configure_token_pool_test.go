@@ -928,7 +928,7 @@ func setupSolanaPoolsForConfigure(t *testing.T) (env *cldf_deployment.Environmen
 
 	env, err = environment.New(
 		t.Context(),
-		environment.WithSolanaContainer(t, []uint64{src}, programsPath, solanaProgramIDs),
+		withLocalSolana(t, []uint64{src}, programsPath, solanaProgramIDs),
 		environment.WithEVMSimulated(t, []uint64{dst}),
 	)
 	require.NoError(t, err)

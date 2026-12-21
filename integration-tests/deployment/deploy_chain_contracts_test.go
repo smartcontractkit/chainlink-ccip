@@ -60,7 +60,7 @@ func TestDeployChainContracts_Apply(t *testing.T) {
 	require.NotNil(t, ds, "Datastore should be created")
 
 	e, err := environment.New(t.Context(),
-		environment.WithSolanaContainer(t, []uint64{chain_selectors.SOLANA_MAINNET.Selector}, programsPath, solanaProgramIDs),
+		withLocalSolana(t, []uint64{chain_selectors.SOLANA_MAINNET.Selector}, programsPath, solanaProgramIDs),
 	)
 	require.NoError(t, err, "Failed to create test environment")
 	require.NotNil(t, e, "Environment should be created")
