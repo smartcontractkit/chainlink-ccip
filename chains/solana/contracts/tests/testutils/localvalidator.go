@@ -78,10 +78,13 @@ func SetupLocalSolNodeWithFlags(t *testing.T, flags ...string) (string, string) 
 		"--faucet-port", faucetPort,
 		"--gossip-port", gossipPort,
 		"--ledger", t.TempDir(),
-		// Run on Alpenglow consensus, which finalizes blocks right away. Do not add
-		// --ticks-per-slot to speed the cluster up: combined with --alpenglow the
-		// validator stops producing blocks.
+		// Run on Alpenglow consensus, which finalizes blocks immediately.
 		"--alpenglow",
+		// Alpenglow needs a slot time longer than 56ms. Use 16 ticks per slot to get
+		// 100ms slots. With 8 ticks per slot the validator stops producing blocks.
+		"--ticks-per-slot", "16",
+		// Keep blocks for backfill and finality checks.
+		"--limit-blockstore-size", "200000000",
 		// account data direct mapping feature is disabled on mainnet,
 		// so we disable it here to make the local cluster more similar to mainnet
 		"--deactivate-feature", "EenyoWx9UMXYKpR8mW5Jmfmy2fRjzUtM7NduYMY8bx33",

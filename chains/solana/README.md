@@ -13,7 +13,7 @@
 
 ## Environment Setup
 
-Run the setup script to install and configure the required toolchain (Anchor `0.29.0`, Solana CLI `1.17.25`, Agave `4.3.2` for sBPFv3 builds and tests, and `anchor-go`):
+Run the setup script to install and configure the required toolchain (Anchor `0.29.0`, Solana CLI `1.17.25`, Agave `4.4.1` for sBPFv3 builds and tests, and `anchor-go`):
 
 ```bash
 ./scripts/setup-contract-env.sh
@@ -57,10 +57,10 @@ Once [SIMD-0500](https://solana.com/upgrades/sbpfv3-programs) is active, the net
 
 The tests need a `solana-test-validator` from Agave 4.2 or later. Older validators cannot load sBPFv3 programs and fail with `Program is not deployed`. The tests start it with `--alpenglow`, so they run on Alpenglow consensus.
 
-The setup script installs two Solana releases: CLI `1.17.25`, which stays active because `anchor build` needs it, and Agave `4.3.2`, for the sBPFv3 rebuild and the tests. The `make` targets that need the newer one (`build-contracts-sbfv3`, `go-tests`) put it first in `PATH` themselves. To run `go test` by hand, do the same:
+The setup script installs two Solana releases: CLI `1.17.25`, which stays active because `anchor build` needs it, and Agave `4.4.1`, for the sBPFv3 rebuild and the tests. The `make` targets that need the newer one (`build-contracts-sbfv3`, `go-tests`) put it first in `PATH` themselves. To run `go test` by hand, do the same:
 
 ```bash
-PATH="$HOME/.local/share/solana/install/releases/4.3.2/solana-release/bin:$PATH" go test ./... -v -count=1 -failfast
+PATH="$HOME/.local/share/solana/install/releases/4.4.1/solana-release/bin:$PATH" go test ./... -v -count=1 -failfast
 ```
 
 #### Compiler flag in `contracts/.cargo/config.toml`

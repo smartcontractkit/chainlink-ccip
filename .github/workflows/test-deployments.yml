@@ -179,9 +179,19 @@ jobs:
           go-version-file: go.mod
       - name: Install gotestsum
         run: go install gotest.tools/gotestsum@latest
+      - name: Build Solana validator image
+        # Keep the image tag equal to devenv/env.toml and the tests.
+        run: |
+          docker build \
+            -f "${{ github.workspace }}/devenv/images/solana-validator/Dockerfile" \
+            --platform linux/amd64 \
+            --target release \
+            --build-arg AGAVE_VERSION=4.4.1 \
+            -t solana-validator:agave-4.4.1 \
+            "${{ github.workspace }}/devenv/images/solana-validator"
       - name: Install Solana CLI
         run: |
-          sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)" # always use latest stable release from solana
+          sh -c "$(curl -sSfL https://release.anza.xyz/v4.4.1/install)"
           echo "PATH=$HOME/.local/share/solana/install/active_release/bin:$PATH" >> $GITHUB_ENV
       - name: Test Crosschain Deployments
         id: run-tests

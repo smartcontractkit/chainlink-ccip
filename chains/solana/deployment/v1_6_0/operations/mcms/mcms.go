@@ -744,7 +744,8 @@ func transferToTimelockSolanaOp(b operations.Bundle, deps Deps, in TransferToTim
 		}
 		out = append(out, transferBatch)
 	} else {
-		err = solChain.Confirm([]solana.Instruction{transferInstruction})
+		// Use confirmed commitment to avoid stale finalized state in the next preflight.
+		err = solChain.SendAndConfirm(b.GetContext(), []solana.Instruction{transferInstruction})
 		if err != nil {
 			return out, fmt.Errorf("failed to confirm instruction: %w", err)
 		}
@@ -777,7 +778,8 @@ func acceptOwnershipTimelockSolanaOp(b operations.Bundle, deps Deps, in Transfer
 		}
 		out = append(out, acceptBatch)
 	} else {
-		err = solChain.Confirm([]solana.Instruction{acceptInstruction})
+		// Use confirmed commitment to avoid stale finalized state in the next preflight.
+		err = solChain.SendAndConfirm(b.GetContext(), []solana.Instruction{acceptInstruction})
 		if err != nil {
 			return out, fmt.Errorf("failed to confirm instruction: %w", err)
 		}
