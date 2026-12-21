@@ -1,6 +1,6 @@
 module github.com/smartcontractkit/chainlink-ccip/devenv
 
-go 1.27.3
+go 1.27.5
 
 replace (
 	github.com/grafana/loki/v3 => github.com/grafana/loki/v3 v3.7.3
