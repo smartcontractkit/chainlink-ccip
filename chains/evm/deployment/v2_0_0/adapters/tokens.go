@@ -171,10 +171,11 @@ func (t *TokenAdapter) UpdateAuthorities() *cldf_ops.Sequence[tokens.UpdateAutho
 			}
 
 			ownershipInput := deployops.TransferOwnershipPerChainInput{
-				ChainSelector: chain.Selector,
-				CurrentOwner:  chain.DeployerKey.From.Hex(),
-				ProposedOwner: timelockAddr.Hex(),
-				ContractRef:   contractRefs,
+				ChainSelector:   chain.Selector,
+				CurrentOwner:    chain.DeployerKey.From.Hex(),
+				ProposedOwner:   timelockAddr.Hex(),
+				TimelockAddress: timelockAddr.Hex(),
+				ContractRef:     contractRefs,
 			}
 
 			var result sequences.OnChainOutput

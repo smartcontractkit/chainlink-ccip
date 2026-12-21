@@ -127,10 +127,11 @@ func (a *EVMTokenBase) UpdateAuthorities() *cldf_ops.Sequence[tokensapi.UpdateAu
 			}
 
 			ownershipInput := deployops.TransferOwnershipPerChainInput{
-				ChainSelector: chain.Selector,
-				CurrentOwner:  chain.DeployerKey.From.Hex(),
-				ProposedOwner: timelockAddr.Hex(),
-				ContractRef:   []datastore.AddressRef{input.TokenPoolRef},
+				ChainSelector:   chain.Selector,
+				CurrentOwner:    chain.DeployerKey.From.Hex(),
+				ProposedOwner:   timelockAddr.Hex(),
+				TimelockAddress: timelockAddr.Hex(),
+				ContractRef:     []datastore.AddressRef{input.TokenPoolRef},
 			}
 
 			var result sequences.OnChainOutput

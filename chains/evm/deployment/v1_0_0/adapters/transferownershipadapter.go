@@ -19,15 +19,14 @@ import (
 	"github.com/smartcontractkit/chainlink-ccip/deployment/utils/sequences"
 )
 
-type EVMTransferOwnershipAdapter struct {
-	timelockAddr map[uint64]common.Address
-}
+// EVMTransferOwnershipAdapter is stateless: all per-call data (including the timelock
+// address) travels through the input, so a shared adapter instance is safe across
+// parallel environments and chains.
+type EVMTransferOwnershipAdapter struct{}
 
 func (a *EVMTransferOwnershipAdapter) InitializeTimelockAddress(e deployment.Environment, input mcms.Input) error {
-	evmChains := e.BlockChains.EVMChains()
-	a.timelockAddr = make(map[uint64]common.Address)
-	for sel := range evmChains {
-		// Use GetAddressRef with qualifier and version to properly filter timelocks
+	for sel := range e.BlockChains.EVMChains() {
+		// Use GetAddressRef with qualifier and version to properly filter timelocks.
 		timelockRef := datastore_utils.GetAddressRef(
 			e.DataStore.Addresses().Filter(),
 			sel,
@@ -35,11 +34,9 @@ func (a *EVMTransferOwnershipAdapter) InitializeTimelockAddress(e deployment.Env
 			ops.MCMSVersion,
 			input.Qualifier,
 		)
-		addr, err := evm_datastore_utils.ToEVMAddress(timelockRef)
-		if err != nil {
+		if _, err := evm_datastore_utils.ToEVMAddress(timelockRef); err != nil {
 			return fmt.Errorf("failed to find timelock address for chain %d: %w", sel, err)
 		}
-		a.timelockAddr[sel] = addr
 	}
 	return nil
 }
@@ -58,6 +55,7 @@ func (a *EVMTransferOwnershipAdapter) SequenceTransferOwnershipViaMCMS() *cldf_o
 				ChainSelector: in.ChainSelector,
 				Contracts:     make([]ops.OpTransferOwnershipInput, 0),
 			}
+			timelockAddress := common.HexToAddress(in.TimelockAddress)
 
 			for _, contractRef := range in.ContractRef {
 				seqInput.Contracts = append(seqInput.Contracts, ops.OpTransferOwnershipInput{
@@ -65,7 +63,7 @@ func (a *EVMTransferOwnershipAdapter) SequenceTransferOwnershipViaMCMS() *cldf_o
 					ProposedOwner:   common.HexToAddress(in.ProposedOwner),
 					Address:         common.HexToAddress(contractRef.Address),
 					ContractType:    deployment.ContractType(contractRef.Type),
-					TimelockAddress: a.timelockAddress(in.ChainSelector),
+					TimelockAddress: timelockAddress,
 				})
 			}
 			report, err := cldf_ops.ExecuteSequence(b, seq.SeqTransferMCMOwnershipToTimelock, evmChain, seqInput)
@@ -83,17 +81,12 @@ func (a *EVMTransferOwnershipAdapter) ShouldAcceptOwnershipWithTransferOwnership
 		return false, fmt.Errorf("chain with selector %d not found in environment", in.ChainSelector)
 	}
 	// Only accept ownership if the proposed owner is either the timelock or the deployer
-	if common.HexToAddress(in.ProposedOwner) != a.timelockAddr[in.ChainSelector] && common.HexToAddress(in.ProposedOwner) != chain.DeployerKey.From {
+	proposedOwner := common.HexToAddress(in.ProposedOwner)
+	if proposedOwner != chain.DeployerKey.From &&
+		(in.TimelockAddress == "" || proposedOwner != common.HexToAddress(in.TimelockAddress)) {
 		return false, nil
 	}
 	return true, nil
-}
-
-func (a *EVMTransferOwnershipAdapter) timelockAddress(chainSelector uint64) common.Address {
-	if a.timelockAddr == nil {
-		return common.Address{}
-	}
-	return a.timelockAddr[chainSelector]
 }
 
 func (a *EVMTransferOwnershipAdapter) SequenceAcceptOwnership() *cldf_ops.Sequence[api.TransferOwnershipPerChainInput, sequences.OnChainOutput, cldf_chain.BlockChains] {
@@ -110,17 +103,17 @@ func (a *EVMTransferOwnershipAdapter) SequenceAcceptOwnership() *cldf_ops.Sequen
 				ChainSelector: in.ChainSelector,
 				Contracts:     make([]ops.OpTransferOwnershipInput, 0),
 			}
+			if in.TimelockAddress == "" {
+				return sequences.OnChainOutput{}, fmt.Errorf("timelock address not initialized for chain %d", in.ChainSelector)
+			}
+			timelockAddress := common.HexToAddress(in.TimelockAddress)
 			for _, contractRef := range in.ContractRef {
-				timelockAddr, ok := a.timelockAddr[in.ChainSelector]
-				if !ok {
-					return sequences.OnChainOutput{}, fmt.Errorf("timelock address not initialized for chain %d", in.ChainSelector)
-				}
 				seqInput.Contracts = append(seqInput.Contracts, ops.OpTransferOwnershipInput{
 					ChainSelector:   in.ChainSelector,
 					ProposedOwner:   common.HexToAddress(in.ProposedOwner),
 					Address:         common.HexToAddress(contractRef.Address),
 					ContractType:    deployment.ContractType(contractRef.Type),
-					TimelockAddress: timelockAddr,
+					TimelockAddress: timelockAddress,
 				})
 			}
 			report, err := cldf_ops.ExecuteSequence(b, seq.SeqAcceptMCMOwnershipFromTimelock, evmChain, seqInput)

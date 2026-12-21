@@ -70,10 +70,11 @@ var UpdateAuthorities = cldf_ops.NewSequence(
 		}
 
 		ownershipInput := deploy.TransferOwnershipPerChainInput{
-			ChainSelector: chain.Selector,
-			CurrentOwner:  chain.DeployerKey.From.Hex(),
-			ProposedOwner: timelockAddr.Hex(),
-			ContractRef:   refsToTransfer,
+			ChainSelector:   chain.Selector,
+			CurrentOwner:    chain.DeployerKey.From.Hex(),
+			ProposedOwner:   timelockAddr.Hex(),
+			TimelockAddress: timelockAddr.Hex(),
+			ContractRef:     refsToTransfer,
 		}
 
 		var result seq_core.OnChainOutput

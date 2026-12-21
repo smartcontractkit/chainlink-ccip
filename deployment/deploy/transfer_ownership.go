@@ -26,6 +26,30 @@ type TransferOwnershipPerChainInput struct {
 	ContractRef   []datastore.AddressRef
 	CurrentOwner  string
 	ProposedOwner string
+	// TimelockAddress is the timelock that executes the ownership change. It is resolved
+	// per call from the MCMS reader so adapters do not need to keep mutable per-chain state.
+	TimelockAddress string
+}
+
+func resolveTimelockAddress(
+	e cldf.Environment,
+	mcmsRegistry *changesets.MCMSReaderRegistry,
+	chainSelector uint64,
+	mcmsInput mcms.Input,
+) (string, error) {
+	family, err := chain_selectors.GetSelectorFamily(chainSelector)
+	if err != nil {
+		return "", fmt.Errorf("failed to get chain family for selector %d: %w", chainSelector, err)
+	}
+	mcmsReader, ok := mcmsRegistry.GetMCMSReader(family)
+	if !ok {
+		return "", fmt.Errorf("no MCMS reader registered for chain family '%s'", family)
+	}
+	timelockRef, err := mcmsReader.GetTimelockRef(e, chainSelector, mcmsInput)
+	if err != nil {
+		return "", fmt.Errorf("failed to get timelock ref for chain %d: %w", chainSelector, err)
+	}
+	return timelockRef.Address, nil
 }
 
 func AcceptOwnershipChangeset(cr *TransferOwnershipAdapterRegistry, mcmsRegistry *changesets.MCMSReaderRegistry) cldf.ChangeSetV2[TransferOwnershipInput] {
@@ -42,6 +66,10 @@ func acceptOwnershipApply(cr *TransferOwnershipAdapterRegistry, mcmsRegistry *ch
 				return cldf.ChangesetOutput{}, err
 			}
 			err = adapter.InitializeTimelockAddress(e, input.MCMS)
+			if err != nil {
+				return cldf.ChangesetOutput{}, err
+			}
+			perChainInputs.TimelockAddress, err = resolveTimelockAddress(e, mcmsRegistry, perChainInputs.ChainSelector, input.MCMS)
 			if err != nil {
 				return cldf.ChangesetOutput{}, err
 			}
@@ -100,6 +128,12 @@ func transferOwnershipApply(cr *TransferOwnershipAdapterRegistry, mcmsRegistry *
 				}
 				perChainInputs.ContractRef[i] = addrRef
 			}
+			if requiresMCMSProposal(input.MCMS) {
+				perChainInputs.TimelockAddress, err = resolveTimelockAddress(e, mcmsRegistry, perChainInputs.ChainSelector, input.MCMS)
+				if err != nil {
+					return cldf.ChangesetOutput{}, err
+				}
+			}
 			chainBatchOps, chainReports, err := transferAndAcceptOwnership(e, adapter, perChainInputs, input.MCMS)
 			if err != nil {
 				return cldf.ChangesetOutput{}, err
@@ -148,9 +182,10 @@ func TransferToTimelock(chainSel uint64, e cldf.Environment, mcmsInput mcms.Inpu
 	}
 
 	ownershipInput := TransferOwnershipPerChainInput{
-		ChainSelector: chainSel,
-		ContractRef:   addressRefs,
-		ProposedOwner: timelockRef.Address,
+		ChainSelector:   chainSel,
+		ContractRef:     addressRefs,
+		ProposedOwner:   timelockRef.Address,
+		TimelockAddress: timelockRef.Address,
 	}
 	return transferAndAcceptOwnership(e, adapter, ownershipInput, mcmsInput)
 }
