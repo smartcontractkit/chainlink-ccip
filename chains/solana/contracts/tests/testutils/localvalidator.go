@@ -84,7 +84,7 @@ func SetupLocalSolNodeWithFlags(t *testing.T, flags ...string) (string, string) 
 		// 100ms slots. With 8 ticks per slot the validator stops producing blocks.
 		"--ticks-per-slot", "16",
 		// Keep blocks for backfill and finality checks.
-		"--limit-ledger-size", "200000000",
+		"--limit-blockstore-size", "200000000",
 		// account data direct mapping feature is disabled on mainnet,
 		// so we disable it here to make the local cluster more similar to mainnet
 		"--deactivate-feature", "EenyoWx9UMXYKpR8mW5Jmfmy2fRjzUtM7NduYMY8bx33",

@@ -11,6 +11,6 @@ var solanaContainerConfig = onchain.SolanaContainerConfig{
 	DockerCmdParamsOverrides: []string{
 		"--alpenglow",
 		"--ticks-per-slot", "16",
-		"--limit-ledger-size", "200000000",
+		"--limit-blockstore-size", "200000000",
 	},
 }
