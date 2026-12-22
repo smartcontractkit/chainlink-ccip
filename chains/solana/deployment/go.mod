@@ -32,7 +32,7 @@ require (
 	github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings v0.0.0-20260529212215-bfcc2ee071c8
 	github.com/smartcontractkit/chainlink-ccip/deployment v0.0.0-20260922043016-517a12a4220e
 	github.com/smartcontractkit/chainlink-common v0.11.2-0.20261207175139-c5164e0f09e2
-	github.com/smartcontractkit/chainlink-deployments-framework v0.134.4-0.20261221153551-7a5f9e180504
+	github.com/smartcontractkit/chainlink-deployments-framework v0.136.0
 	github.com/smartcontractkit/cld-changesets v0.9.0
 	github.com/smartcontractkit/mcms v0.55.3-0.20260924131108-702d781252f8
 	github.com/stretchr/testify v1.12.1
