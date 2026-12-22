@@ -204,20 +204,32 @@ type MultiOCR3BaseOCRConfigArgs struct {
 	Transmitters                   [][]byte
 }
 
+// OCR3PluginsToBuild returns the plugins BuildSetOCR3ConfigArgs reads from CCIPHome:
+// commit then exec when pluginTypes is empty, otherwise pluginTypes in that order.
+func OCR3PluginsToBuild(pluginTypes []ccipocr3.PluginType) []ccipocr3.PluginType {
+	if len(pluginTypes) == 0 {
+		return []ccipocr3.PluginType{ccipocr3.PluginTypeCCIPCommit, ccipocr3.PluginTypeCCIPExec}
+	}
+	return pluginTypes
+}
+
 // BuildSetOCR3ConfigArgs builds the OCR3 config arguments for the OffRamp contract
-// using the donID's OCR3 configs from the CCIPHome contract.
+// using the donID's OCR3 configs from the CCIPHome contract. It reads and validates
+// only the plugins in pluginTypes, or both when pluginTypes is empty, so a plugin
+// that is not being updated can be in any CCIPHome state.
 func BuildSetOCR3ConfigArgs(
 	donID uint32,
 	ccipHome *ccip_home.CCIPHome,
 	destSelector uint64,
 	configType utils.ConfigType,
+	pluginTypes []ccipocr3.PluginType,
 ) ([]MultiOCR3BaseOCRConfigArgs, error) {
 	chainCfg, err := ccipHome.GetChainConfig(nil, destSelector)
 	if err != nil {
 		return nil, fmt.Errorf("error getting chain config for chain selector %d it must be set before OCR3Config set up: %w", destSelector, err)
 	}
 	var offrampOCR3Configs []MultiOCR3BaseOCRConfigArgs
-	for _, pluginType := range []ccipocr3.PluginType{ccipocr3.PluginTypeCCIPCommit, ccipocr3.PluginTypeCCIPExec} {
+	for _, pluginType := range OCR3PluginsToBuild(pluginTypes) {
 		ocrConfig, err2 := ccipHome.GetAllConfigs(&bind.CallOpts{
 			Context: context.Background(),
 		}, donID, uint8(pluginType))
