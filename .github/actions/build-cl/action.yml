@@ -48,6 +48,10 @@ runs:
     - name: Upgrade relayer dependencies to specified commit
       working-directory: ${{ github.workspace }}/chainlink-repo
       shell: bash
+      env:
+        # setup-go exports GOTOOLCHAIN=local; allow the toolchain to upgrade when a
+        # relayer ref requires a newer Go than the checked-out chainlink's go.mod.
+        GOTOOLCHAIN: auto
       run: |
         export GOPRIVATE=github.com/smartcontractkit/*
         # Drop any stale shallow-clone VCS cache that the Go module cache restore may have
