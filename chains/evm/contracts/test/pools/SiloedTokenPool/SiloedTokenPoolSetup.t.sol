@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {ERC20LockBox} from "../../../pools/ERC20LockBox.sol";
-import {SiloedLockReleaseTokenPool} from "../../../pools/SiloedLockReleaseTokenPool.sol";
+import {SiloedTokenPool} from "../../../pools/SiloedTokenPool.sol";
 import {TokenPool} from "../../../pools/TokenPool.sol";
 import {BaseERC20} from "../../../tokens/BaseERC20.sol";
 import {CrossChainToken} from "../../../tokens/CrossChainToken.sol";
@@ -11,9 +11,9 @@ import {AuthorizedCallers} from "@chainlink/contracts/src/v0.8/shared/access/Aut
 
 import {IERC20} from "@openzeppelin/contracts@5.3.0/token/ERC20/IERC20.sol";
 
-contract SiloedLockReleaseTokenPoolSetup is BaseTest {
+contract SiloedTokenPoolSetup is BaseTest {
   IERC20 internal s_token;
-  SiloedLockReleaseTokenPool internal s_siloedLockReleaseTokenPool;
+  SiloedTokenPool internal s_siloedLockReleaseTokenPool;
   address[] internal s_allowedList;
 
   address internal s_allowedOnRamp = address(123);
@@ -52,7 +52,7 @@ contract SiloedLockReleaseTokenPoolSetup is BaseTest {
     s_lockBox = new ERC20LockBox(address(s_token));
     s_siloLockBox = new ERC20LockBox(address(s_token));
 
-    s_siloedLockReleaseTokenPool = new SiloedLockReleaseTokenPool(
+    s_siloedLockReleaseTokenPool = new SiloedTokenPool(
       s_token, DEFAULT_TOKEN_DECIMALS, address(0), address(s_mockRMNRemote), address(s_sourceRouter)
     );
 
@@ -65,16 +65,23 @@ contract SiloedLockReleaseTokenPoolSetup is BaseTest {
       AuthorizedCallers.AuthorizedCallerArgs({addedCallers: allowedCallers, removedCallers: new address[](0)})
     );
 
+    uint64[] memory sharedChainSelectors = new uint64[](2);
+    sharedChainSelectors[0] = DEST_CHAIN_SELECTOR;
+    sharedChainSelectors[1] = SOURCE_CHAIN_SELECTOR;
+    s_lockBox.applyChainSelectorUpdates(new uint64[](0), sharedChainSelectors);
+
+    uint64[] memory siloChainSelectors = new uint64[](1);
+    siloChainSelectors[0] = SILOED_CHAIN_SELECTOR;
+    s_siloLockBox.applyChainSelectorUpdates(new uint64[](0), siloChainSelectors);
+
     // Configure lockboxes for both chains.
-    SiloedLockReleaseTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedLockReleaseTokenPool.LockBoxConfig[](3);
+    SiloedTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedTokenPool.LockBoxConfig[](3);
     lockBoxes[0] =
-      SiloedLockReleaseTokenPool.LockBoxConfig({remoteChainSelector: DEST_CHAIN_SELECTOR, lockBox: address(s_lockBox)});
-    lockBoxes[1] = SiloedLockReleaseTokenPool.LockBoxConfig({
-      remoteChainSelector: SILOED_CHAIN_SELECTOR, lockBox: address(s_siloLockBox)
-    });
-    lockBoxes[2] = SiloedLockReleaseTokenPool.LockBoxConfig({
-      remoteChainSelector: SOURCE_CHAIN_SELECTOR, lockBox: address(s_lockBox)
-    });
+      SiloedTokenPool.LockBoxConfig({remoteChainSelector: DEST_CHAIN_SELECTOR, lockBox: address(s_lockBox)});
+    lockBoxes[1] =
+      SiloedTokenPool.LockBoxConfig({remoteChainSelector: SILOED_CHAIN_SELECTOR, lockBox: address(s_siloLockBox)});
+    lockBoxes[2] =
+      SiloedTokenPool.LockBoxConfig({remoteChainSelector: SOURCE_CHAIN_SELECTOR, lockBox: address(s_lockBox)});
     s_siloedLockReleaseTokenPool.configureLockBoxes(lockBoxes);
 
     s_token.approve(address(s_siloedLockReleaseTokenPool), type(uint256).max);
