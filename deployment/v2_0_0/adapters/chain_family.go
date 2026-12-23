@@ -34,6 +34,8 @@ type CommitteeVerifierRemoteChainConfig struct {
 type CommitteeVerifierConfig[C any] struct {
 	CommitteeVerifier     []C
 	RemoteChains          map[uint64]CommitteeVerifierRemoteChainConfig
+	// AllowedFinalityConfig sets the allowed finality on the CommitteeVerifier.
+	// A zero config keeps the current onchain value.
 	AllowedFinalityConfig finality.Config `json:"allowedFinalityConfig" yaml:"allowedFinalityConfig"`
 }
 

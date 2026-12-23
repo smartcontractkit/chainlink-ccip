@@ -1226,9 +1226,7 @@ func TestConfigureChainsForLanesFromTopology_EmptyCVConfigUsesAdapterDefaults(t 
 	assert.Equal(t, uint32(60_000), remoteCfg.GasForVerification, "adapter default GasForVerification")
 	assert.Equal(t, uint16(390), remoteCfg.PayloadSizeBytes, "adapter default PayloadSizeBytes")
 
-	assert.True(t, cv.AllowedFinalityConfig.WaitForFinality, "adapter default WaitForFinality")
-	assert.True(t, cv.AllowedFinalityConfig.WaitForSafe, "adapter default WaitForSafe")
-	assert.Equal(t, uint16(1), cv.AllowedFinalityConfig.BlockDepth, "adapter default BlockDepth")
+	assert.True(t, cv.AllowedFinalityConfig.IsZero(), "omitted finality override must leave the finality config zero")
 }
 
 func TestConfigureChainsForLanesFromTopology_CVPointerOverridesReplaceDefaults(t *testing.T) {
