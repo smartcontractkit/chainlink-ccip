@@ -4,6 +4,61 @@ This document describes the changes introduced in the different versions of the 
 
 ---
 
+## [1.6.5]
+
+- Commit [`5504392e106ef7c57d93792d28446795bb29e241`](https://github.com/smartcontractkit/chainlink-ccip/commit/5504392e106ef7c57d93792d28446795bb29e241)
+- Git Tag: [solana-v1.6.5](https://github.com/smartcontractkit/chainlink-ccip/releases/tag/solana-v1.6.5)
+
+### Added
+
+- Build support for sBPFv3: all Solana programs are rebuilt for sBPFv3 with `make build-contracts-sbfv3` / `make docker-build-contracts`, and release artifacts are produced with `solana-verify` 0.5.2 and ship `executable-hashes.txt` ([#2428](https://github.com/smartcontractkit/chainlink-ccip/pull/2428))
+
+### Changed
+
+- All programs bumped to `1.6.5` ([#2436](https://github.com/smartcontractkit/chainlink-ccip/pull/2436))
+- [Deployment changesets] Verify sBPFv3 builds, support Agave fast finality and Alpenglow in tests, and respect loader v3 program upgrade requirements ([#2428](https://github.com/smartcontractkit/chainlink-ccip/pull/2428))
+
+### Fixed
+
+- [BaseTokenPool] Use saturating and checked arithmetic in the rate limiter to avoid overflow/underflow panics on refill and wait-time calculation, including zero and max rate values ([#2373](https://github.com/smartcontractkit/chainlink-ccip/pull/2373))
+
+---
+
+## [1.6.4]
+
+- Commit [`c73892d4d33926195eee87b77013883e650a833c`](https://github.com/smartcontractkit/chainlink-ccip/commit/c73892d4d33926195eee87b77013883e650a833c)
+- Git Tag: [solana-v1.6.4](https://github.com/smartcontractkit/chainlink-ccip/releases/tag/solana-v1.6.4)
+
+### Added
+
+- [FeeQuoter] Support for Sui extra args (`SuiExtraArgsV1`) and Sui destination chains, including receiver object IDs and destination payload/account overhead validation ([#2239](https://github.com/smartcontractkit/chainlink-ccip/pull/2239))
+
+### Changed
+
+- [FeeQuoter] Updated Solana FeeQuoter to match EVM 1.6 fee calculation and payload validation, including expanded size accounting for SVM/Sui token transfers and extra args overhead ([#2279](https://github.com/smartcontractkit/chainlink-ccip/pull/2279))
+- [FeeQuoter] Initialize the fee billing signer token account idempotently (`init_if_needed`) and treat system-owned config PDAs as uninitialized during safe deserialization
+- All programs bumped to `1.6.4` ([#2253](https://github.com/smartcontractkit/chainlink-ccip/pull/2253))
+
+---
+
+## [1.6.3]
+
+- Commit [`1f9fb0b2d9e57626d5bb2d5c64840415228be732`](https://github.com/smartcontractkit/chainlink-ccip/commit/1f9fb0b2d9e57626d5bb2d5c64840415228be732)
+- Git Tag: [solana-v1.6.3](https://github.com/smartcontractkit/chainlink-ccip/releases/tag/solana-v1.6.3)
+
+### Added
+
+- [RMNRemote] Add a `curser` role independent from the RMN owner, with `set_curser` and config migration `migrate_config_v2_to_v3` ([#2101](https://github.com/smartcontractkit/chainlink-ccip/pull/2101))
+- Add 1.6.3 bindings and the changeset/operation/sequence to set the RMN curser ([#2102](https://github.com/smartcontractkit/chainlink-ccip/pull/2102))
+
+### Changed
+
+- [FeeQuoter] Validate the billing token config PDA before ignoring system-owned (uninitialized) accounts during price updates ([#2103](https://github.com/smartcontractkit/chainlink-ccip/pull/2103))
+- [CCIPCommon] Validate parsed token account mints against the message token amount in Router and OffRamp
+- All programs bumped to `1.6.3` ([#2113](https://github.com/smartcontractkit/chainlink-ccip/pull/2113))
+
+---
+
 ## [1.6.2]
 
 - Commit [`9546a59bd0a3cee4ddc8ae4042da533e62225b78`](https://github.com/smartcontractkit/chainlink-ccip/commit/9546a59bd0a3cee4ddc8ae4042da533e62225b78)
