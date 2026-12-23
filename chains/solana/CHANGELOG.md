@@ -16,11 +16,6 @@ This document describes the changes introduced in the different versions of the 
 ### Changed
 
 - All programs bumped to `1.6.5` ([#2436](https://github.com/smartcontractkit/chainlink-ccip/pull/2436))
-- [Deployment changesets] Verify sBPFv3 builds, support Agave fast finality and Alpenglow in tests, and respect loader v3 program upgrade requirements ([#2428](https://github.com/smartcontractkit/chainlink-ccip/pull/2428))
-
-### Fixed
-
-- [BaseTokenPool] Use saturating and checked arithmetic in the rate limiter to avoid overflow/underflow panics on refill and wait-time calculation, including zero and max rate values ([#2373](https://github.com/smartcontractkit/chainlink-ccip/pull/2373))
 
 ---
 
@@ -36,7 +31,6 @@ This document describes the changes introduced in the different versions of the 
 ### Changed
 
 - [FeeQuoter] Updated Solana FeeQuoter to match EVM 1.6 fee calculation and payload validation, including expanded size accounting for SVM/Sui token transfers and extra args overhead ([#2279](https://github.com/smartcontractkit/chainlink-ccip/pull/2279))
-- [FeeQuoter] Initialize the fee billing signer token account idempotently (`init_if_needed`) and treat system-owned config PDAs as uninitialized during safe deserialization
 - All programs bumped to `1.6.4` ([#2253](https://github.com/smartcontractkit/chainlink-ccip/pull/2253))
 
 ---
@@ -53,8 +47,6 @@ This document describes the changes introduced in the different versions of the 
 
 ### Changed
 
-- [FeeQuoter] Validate the billing token config PDA before ignoring system-owned (uninitialized) accounts during price updates ([#2103](https://github.com/smartcontractkit/chainlink-ccip/pull/2103))
-- [CCIPCommon] Validate parsed token account mints against the message token amount in Router and OffRamp
 - All programs bumped to `1.6.3` ([#2113](https://github.com/smartcontractkit/chainlink-ccip/pull/2113))
 
 ---
