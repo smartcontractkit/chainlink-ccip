@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+input_coverage_file="${1:-./lcov.info.pruned}"
+min_branch_coverage="${2:-95}"
+
+if [[ ! -f "$input_coverage_file" ]]; then
+  echo "Coverage file not found: $input_coverage_file" >&2
+  exit 1
+fi
+
+awk -F'[:,]' -v min="$min_branch_coverage" '
+  /^BRDA:/ {
+    total++
+    if ($5 != "-" && $5 + 0 > 0) {
+      hit++
+    }
+  }
+  END {
+    if (total == 0) {
+      print "No branch coverage data found." > "/dev/stderr"
+      exit 1
+    }
+    pct = 100 * hit / total
+    printf "Branch coverage: %.2f%% (%d of %d branches), minimum %.2f%%\n", pct, hit, total, min
+    if (pct + 0 < min + 0) {
+      printf "Branch coverage %.2f%% is below the required %.2f%%.\n", pct, min > "/dev/stderr"
+      exit 1
+    }
+  }
+' "$input_coverage_file"

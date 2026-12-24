@@ -28,7 +28,7 @@ and `contracts-v<version>` for chainlink-evm.
 ```sh
 forge install smartcontractkit/chainlink-evm@contracts-v2.0.0
 forge install smartcontractkit/chainlink-ccip@contracts-ccip-v2.1.0
-forge install foundry-rs/forge-std@v1.16.1
+forge install foundry-rs/forge-std@v1.18.0
 ```
 
 CCIP contracts also depend on OpenZeppelin and Chainlink ACE packages that are distributed via npm.
