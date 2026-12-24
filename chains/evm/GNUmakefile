@@ -29,6 +29,7 @@ ccip-lcov: export FOUNDRY_PROFILE=ccip
 ccip-lcov:
 	forge coverage --report lcov
 	./scripts/lcov_prune
+	./scripts/check_branch_coverage lcov.info.pruned 95
 	genhtml -o report lcov.info.pruned --branch-coverage --ignore-errors inconsistent,corrupt
 
 # Generated the gethwrappers

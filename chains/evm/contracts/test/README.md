@@ -1,6 +1,6 @@
 # Foundry Test Guidelines
 
-We're using Foundry to test our CCIP smart contracts here. This enables us to test in Solidity. If you need to add tests for anything outside the CCIP contracts, please write them in hardhat (for the time being).
+We're using Foundry to test our CCIP smart contracts here. This enables us to test in Solidity. See [invariants/CONTEXT.md](../invariants/CONTEXT.md) for the protocol invariants these tests should uphold.
 
 ## Directory Structure
 
@@ -57,20 +57,19 @@ contract SomeOffRamp_anInternalFunction {
 
 ## Test Structure
 
-Inside each test contract, group tests into `Success` and `Reverts` by starting with all the success cases and then adding a `// Reverts` comments to indicate the failure cases below.
+Inside each test contract, put success cases first and failure cases after a `// Reverts` comment.
 
 ```
 contract SomeOffRamp_firstFunction {
-  function testZeroValueSuccess() public {
+  function test_firstFunction_ZeroValue() public {
     ...
   }
 
-    ...
-
+  ...
 
   // Reverts
 
-  function testOwnerReverts() public {
+  function test_firstFunction_RevertWhen_CallerIsNotOwner() public {
     // test that an ownable function reverts when not called by the owner
     ...
   }
@@ -80,9 +79,7 @@ contract SomeOffRamp_firstFunction {
 }
 ```
 
-Function naming should follow this structure, where the `_fuzz_` section denotes whether it's a fuzz test. Do not write tests that are named `testSuccess`, always include the description of the test, even if it's just the name of the function that is being called. 
-
-`test{_fuzz_}{description of test}[Success|Reverts]`
+Test function names follow the pattern `test_{functionName}_{description}` and `test_{functionName}_RevertWhen_{condition}` for revert cases. Fuzz tests use the `testFuzz_{functionName}_{description}` prefix. Revert tests describe the exact error name in the condition where possible, adding detail only when multiple tests cover the same error. Do not write tests named `testSuccess` or append `Success` to success test names; always include a description of what is being tested.
 
 Try to cover all the code paths present in each function being tested. In most cases, this will result in many more failure tests than success tests.
 
