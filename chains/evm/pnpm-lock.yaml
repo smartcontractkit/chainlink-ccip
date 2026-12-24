@@ -37,8 +37,8 @@ importers:
         specifier: 1.0.1
         version: 1.0.1
       forge-std:
-        specifier: github:foundry-rs/forge-std#v1.16.1
-        version: https://codeload.github.com/foundry-rs/forge-std/tar.gz/620536fa5277db4e3fd46772d5cbc1ea0696fb43
+        specifier: github:foundry-rs/forge-std#v1.18.0
+        version: https://codeload.github.com/foundry-rs/forge-std/tar.gz/429be6ed31a005436cf769b5919680a53d3cefac
       semver:
         specifier: ^7.8.6
         version: 7.8.6
@@ -324,9 +324,9 @@ packages:
       picomatch:
         optional: true
 
-  forge-std@https://codeload.github.com/foundry-rs/forge-std/tar.gz/620536fa5277db4e3fd46772d5cbc1ea0696fb43:
-    resolution: {gitHosted: true, integrity: sha512-RxfydS+JX7WEYyF/lS5CKqNirDg5womaWVp+pN48GI01GvTdME4ZYX3OjtGAVf9TUG+IkKyEHScBHijLEWg1iQ==, tarball: https://codeload.github.com/foundry-rs/forge-std/tar.gz/620536fa5277db4e3fd46772d5cbc1ea0696fb43}
-    version: 1.16.1
+  forge-std@https://codeload.github.com/foundry-rs/forge-std/tar.gz/429be6ed31a005436cf769b5919680a53d3cefac:
+    resolution: {gitHosted: true, integrity: sha512-4s3oFLa0+Jq9wAiYg8lIuXJ0V/xlBTDeHqe3MXWUXYOn50DCjzZ4Rfg+HRhBBBMMW5doi2Wr1iId6U1TUdwFFQ==, tarball: https://codeload.github.com/foundry-rs/forge-std/tar.gz/429be6ed31a005436cf769b5919680a53d3cefac}
+    version: 1.18.0
 
   form-data-encoder@2.1.4:
     resolution: {integrity: sha512-yDYSgNMraqvnxiEXO4hi88+YZxaHC6QKzb5N84iRCTDeRO7ZALpir/lVmf/uXUhnwUr2O4HU8s/n6x+yNjQkHw==, tarball: https://registry.npmjs.org/form-data-encoder/-/form-data-encoder-2.1.4.tgz}
@@ -893,7 +893,7 @@ snapshots:
     optionalDependencies:
       picomatch: 4.0.7
 
-  forge-std@https://codeload.github.com/foundry-rs/forge-std/tar.gz/620536fa5277db4e3fd46772d5cbc1ea0696fb43: {}
+  forge-std@https://codeload.github.com/foundry-rs/forge-std/tar.gz/429be6ed31a005436cf769b5919680a53d3cefac: {}
 
   form-data-encoder@2.1.4: {}
 
