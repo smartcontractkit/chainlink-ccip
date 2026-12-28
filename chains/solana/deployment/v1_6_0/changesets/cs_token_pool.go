@@ -493,6 +493,27 @@ func AddTokenPoolAndLookupTable(e cldf.Environment, cfg AddTokenPoolAndLookupTab
 			return cldf.ChangesetOutput{}, fmt.Errorf("failed to generate instructions: %w", err)
 		}
 
+		// Initialize the global config first when it is missing: token pool initialization
+		// requires the global config PDA to exist. Existing global configs are a no-op.
+		globalConfigInit, err := prepareTokenPoolGlobalConfigInit(e, chain, tokenPool, tokenPoolCfg.PoolType, routerProgramAddress, rmnRemoteAddress)
+		if err != nil {
+			return cldf.ChangesetOutput{}, fmt.Errorf("failed to prepare token pool global config initialization: %w", err)
+		}
+		if globalConfigInit != nil {
+			if globalConfigInit.UseMCMS != authority.Equals(timelockSignerPDA) {
+				return cldf.ChangesetOutput{}, fmt.Errorf("token pool program %s upgrade authority %s does not match the expected MCMS mode (timelock signer %s)", tokenPool, globalConfigInit.Authority, timelockSignerPDA)
+			}
+			if globalConfigInit.UseMCMS {
+				tx, err := BuildMCMSTxn(globalConfigInit.Instruction, tokenPool.String(), tokenPoolCfg.PoolType)
+				if err != nil {
+					return cldf.ChangesetOutput{}, fmt.Errorf("failed to create global config transaction: %w", err)
+				}
+				txns = append(txns, *tx)
+			} else {
+				instructions = append(instructions, globalConfigInit.Instruction)
+			}
+		}
+
 		if authority.Equals(timelockSignerPDA) {
 			tx, err := BuildMCMSTxn(poolInitI, tokenPool.String(), tokenPoolCfg.PoolType)
 			if err != nil {
@@ -745,7 +766,6 @@ func InitGlobalConfigTokenPoolProgram(e cldf.Environment, cfg TokenPoolConfigWit
 	if err != nil {
 		return cldf.ChangesetOutput{}, err
 	}
-	solChainState := state.SolChains[cfg.ChainSelector]
 	if err := cfg.ValidateForGlobalInit(); err != nil {
 		return cldf.ChangesetOutput{}, err
 	}
@@ -753,86 +773,23 @@ func InitGlobalConfigTokenPoolProgram(e cldf.Environment, cfg TokenPoolConfigWit
 	chainState := state.SolChains[cfg.ChainSelector]
 	routerProgramAddress, _, _ := chainState.GetRouterInfo()
 	rmnRemoteAddress := chainState.RMNRemote
-	timelockSignerPDA, err := FetchTimelockSigner(e, cfg.ChainSelector)
-	if err != nil {
-		return cldf.ChangesetOutput{}, fmt.Errorf("failed to fetch timelock signer: %w", err)
-	}
 
 	var txns []mcmsTypes.Transaction
 	for _, tokenPoolCfg := range cfg.TokenPoolConfigs {
-		tokenPool := solChainState.GetActiveTokenPool(tokenPoolCfg.PoolType, tokenPoolCfg.Metadata)
-
-		useMcms := solanastateview.IsSolanaProgramOwnedByTimelock(
-			&e,
+		tokenPool := chainState.GetActiveTokenPool(tokenPoolCfg.PoolType, tokenPoolCfg.Metadata)
+		if tokenPool.IsZero() {
+			return cldf.ChangesetOutput{}, fmt.Errorf("token pool program not found for type %s and metadata %q", tokenPoolCfg.PoolType, tokenPoolCfg.Metadata)
+		}
+		if err := ensureTokenPoolGlobalConfig(
+			e,
 			chain,
-			solChainState,
+			tokenPool,
 			tokenPoolCfg.PoolType,
-			tokenPoolCfg.TokenPubKey,
-			tokenPoolCfg.Metadata,
-		)
-		var authority solana.PublicKey
-		if useMcms {
-			// If MCMS is used, the authority is the timelock signer PDA
-			authority = timelockSignerPDA
-		} else {
-			// If MCMS is not used, the authority is the deployer key
-			authority = chain.DeployerKey.PublicKey()
-		}
-
-		var configPDA solana.PublicKey
-		// Global Configuration
-		configPDA, err = TokenPoolGlobalConfigPDA(tokenPool)
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to get solana token pool global config PDA: %w", err)
-		}
-
-		// If configPDA already exists, we assume the global config is already initialized
-		if _, err := chain.Client.GetAccountInfo(context.Background(), configPDA); err == nil {
-			e.Logger.Infow("Global config already initialized", "configPDA", configPDA.String())
-			return cldf.ChangesetOutput{}, nil
-		}
-
-		programData, err := getSolProgramData(e, chain, tokenPool)
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to get solana token pool program data: %w", err)
-		}
-
-		var initGlobalConfigIx solana.Instruction
-		switch tokenPoolCfg.PoolType {
-		case shared.BurnMintTokenPool:
-			runSafely(func() {
-				solBurnMintTokenPool.SetProgramID(tokenPool)
-			})
-			initGlobalConfigIx, err = solBurnMintTokenPool.NewInitGlobalConfigInstruction(routerProgramAddress, rmnRemoteAddress, configPDA, authority, solana.SystemProgramID, tokenPool, programData.Address).ValidateAndBuild()
-		case shared.LockReleaseTokenPool:
-			runSafely(func() {
-				solLockReleaseTokenPool.SetProgramID(tokenPool)
-			})
-			initGlobalConfigIx, err = solLockReleaseTokenPool.NewInitGlobalConfigInstruction(routerProgramAddress, rmnRemoteAddress, configPDA, authority, solana.SystemProgramID, tokenPool, programData.Address).ValidateAndBuild()
-		case shared.CCTPTokenPool:
-			// CCTP token pool should not need separate global config initialization in normal use cases. Global config is initialized in the deployment changeset.
-			runSafely(func() {
-				cctp_token_pool.SetProgramID(tokenPool)
-			})
-			initGlobalConfigIx, err = cctp_token_pool.NewInitGlobalConfigInstruction(configPDA, authority, solana.SystemProgramID, tokenPool, programData.Address).ValidateAndBuild()
-		default:
-			return cldf.ChangesetOutput{}, fmt.Errorf("invalid token pool type: %w", err)
-		}
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to build ix to init global config: %w", err)
-		}
-
-		instructions := []solana.Instruction{initGlobalConfigIx}
-
-		if useMcms {
-			err := appendTxs(instructions, tokenPool, tokenPoolCfg.PoolType, &txns)
-			if err != nil {
-				return cldf.ChangesetOutput{}, fmt.Errorf("failed to generate mcms txn: %w", err)
-			}
-		} else {
-			if err := chain.Confirm(instructions); err != nil {
-				return cldf.ChangesetOutput{}, fmt.Errorf("failed to confirm instructions: %w", err)
-			}
+			routerProgramAddress,
+			rmnRemoteAddress,
+			&txns,
+		); err != nil {
+			return cldf.ChangesetOutput{}, fmt.Errorf("failed to initialize global config for token pool %s: %w", tokenPool, err)
 		}
 	}
 

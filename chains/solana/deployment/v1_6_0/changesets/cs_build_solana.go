@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/gagliardetto/solana-go"
+
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/utils"
 
 	cldf "github.com/smartcontractkit/chainlink-deployments-framework/deployment"
@@ -58,6 +60,11 @@ type LocalBuildConfig struct {
 	// Forces re-clone of git directory. Useful for forcing regeneration of keys
 	CleanGitDir        bool
 	GenerateVanityKeys bool
+	// GenerateProgramKeys generates a fresh keypair for each program type when missing from the
+	// local build and writes its declare_id! accordingly. Needed to deploy a new program instance
+	// (for example a new partner token pool), because release artifact tarballs do not include
+	// keypairs. Requires BuildLocally.
+	GenerateProgramKeys []cldf.ContractType
 	// When building locally, this will be used to replace the keys in the Rust files for upgrade
 	UpgradeKeys map[cldf.ContractType]string
 }
@@ -67,6 +74,37 @@ type BuildSolanaConfig struct {
 	// when running using CLD, this should be same as the secret (solana_program_path) or envvar (SOLANA_PROGRAM_PATH)
 	DestinationDir string
 	LocalBuild     LocalBuildConfig
+}
+
+func (c BuildSolanaConfig) Validate() error {
+	if err := utils.ValidateDeployableContractVersion(c.SolanaContractVersion); err != nil {
+		return err
+	}
+	if len(c.LocalBuild.GenerateProgramKeys) == 0 {
+		return nil
+	}
+	if !c.LocalBuild.BuildLocally {
+		return errors.New("localBuild.generateProgramKeys requires localBuild.buildLocally=true: release artifacts do not include program keypairs")
+	}
+	seen := make(map[cldf.ContractType]struct{}, len(c.LocalBuild.GenerateProgramKeys))
+	for _, program := range c.LocalBuild.GenerateProgramKeys {
+		if _, ok := getTypeToProgramDeployName()[program]; !ok {
+			return fmt.Errorf("unknown program type %q in localBuild.generateProgramKeys", program)
+		}
+		if _, dup := seen[program]; dup {
+			return fmt.Errorf("duplicate program type %q in localBuild.generateProgramKeys", program)
+		}
+		seen[program] = struct{}{}
+		if _, ok := c.LocalBuild.UpgradeKeys[program]; ok {
+			return fmt.Errorf("cannot set both localBuild.upgradeKeys and localBuild.generateProgramKeys for %s", program)
+		}
+		if c.LocalBuild.GenerateVanityKeys {
+			if _, ok := programToVanityKey[program]; ok {
+				return fmt.Errorf("cannot set both localBuild.generateVanityKeys and localBuild.generateProgramKeys for %s", program)
+			}
+		}
+	}
+	return nil
 }
 
 // Run a command in a specific directory
@@ -273,6 +311,51 @@ func buildProject(e cldf.Environment) error {
 	return nil
 }
 
+// generateProgramKeys creates a keypair for every requested program type when missing in the local
+// build and records its public key so declare_id! matches after replaceKeysForUpgrade. Existing
+// keypairs are reused, keeping the run idempotent.
+func generateProgramKeys(e cldf.Environment, programs []cldf.ContractType, keys map[cldf.ContractType]string) error {
+	if len(programs) == 0 {
+		return nil
+	}
+	deployPath := filepath.Join(cloneDir, deployDir)
+	if err := os.MkdirAll(deployPath, 0o755); err != nil {
+		return fmt.Errorf("failed to create deploy directory %s: %w", deployPath, err)
+	}
+	for _, program := range programs {
+		programName, ok := getTypeToProgramDeployName()[program]
+		if !ok {
+			return fmt.Errorf("no deploy name found for program %s", program)
+		}
+		keypairPath, err := filepath.Abs(filepath.Join(deployPath, programName+"-keypair.json"))
+		if err != nil {
+			return fmt.Errorf("failed to resolve keypair path for program %s: %w", program, err)
+		}
+		if _, err := os.Stat(keypairPath); errors.Is(err, os.ErrNotExist) {
+			e.Logger.Debugw("Generating program keypair", "program", program, "path", keypairPath)
+			output, err := RunCommand("solana-keygen", []string{
+				"new",
+				"--silent",
+				"--no-bip39-passphrase",
+				"--force",
+				"-o", keypairPath,
+			}, ".")
+			if err != nil {
+				return fmt.Errorf("failed to generate keypair for program %s: %s %w", program, output, err)
+			}
+		} else if err != nil {
+			return fmt.Errorf("failed to check keypair for program %s at %s: %w", program, keypairPath, err)
+		}
+		privateKey, err := solana.PrivateKeyFromSolanaKeygenFile(keypairPath)
+		if err != nil {
+			return fmt.Errorf("failed to read keypair for program %s at %s: %w", program, keypairPath, err)
+		}
+		keys[program] = privateKey.PublicKey().String()
+		e.Logger.Debugw("Using program keypair", "program", program, "programID", keys[program])
+	}
+	return nil
+}
+
 func buildLocally(e cldf.Environment, config BuildSolanaConfig) error {
 	e.Logger.Debugw("Starting local build process", "destinationDir", config.DestinationDir)
 	// Clone the repository
@@ -286,15 +369,21 @@ func buildLocally(e cldf.Environment, config BuildSolanaConfig) error {
 		return fmt.Errorf("error cloning repo: %w", err)
 	}
 
+	if config.LocalBuild.UpgradeKeys == nil {
+		config.LocalBuild.UpgradeKeys = make(map[cldf.ContractType]string)
+	}
+	if len(config.LocalBuild.GenerateProgramKeys) > 0 {
+		if err := generateProgramKeys(e, config.LocalBuild.GenerateProgramKeys, config.LocalBuild.UpgradeKeys); err != nil {
+			return fmt.Errorf("error generating program keys: %w", err)
+		}
+	}
+
 	// Replace keys in Rust files using anchor keys sync
 	if err := replaceKeys(e); err != nil {
 		return fmt.Errorf("error replacing keys: %w", err)
 	}
 
 	if config.LocalBuild.GenerateVanityKeys {
-		if len(config.LocalBuild.UpgradeKeys) == 0 {
-			config.LocalBuild.UpgradeKeys = make(map[cldf.ContractType]string)
-		}
 		if err := generateVanityKeys(e, config.LocalBuild.UpgradeKeys); err != nil {
 			return fmt.Errorf("error generating vanity keys: %w", err)
 		}
@@ -353,6 +442,9 @@ func buildLocally(e cldf.Environment, config BuildSolanaConfig) error {
 }
 
 func BuildSolana(e cldf.Environment, config BuildSolanaConfig) error {
+	if err := config.Validate(); err != nil {
+		return fmt.Errorf("invalid solana build config: %w", err)
+	}
 	if !config.LocalBuild.BuildLocally {
 		e.Logger.Debug("Downloading Solana CCIP program artifacts...")
 		commitSha, ok := utils.VersionToShortCommitSHA[config.SolanaContractVersion]
