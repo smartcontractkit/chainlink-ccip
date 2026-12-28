@@ -37,7 +37,6 @@ type VerifyBuildConfig struct {
 	VerifyRMNRemote              bool
 	BurnMintTokenPoolMetadata    []string
 	LockReleaseTokenPoolMetadata []string
-	VerifyCCTPTokenPool          bool
 	VerifyAccessController       bool
 	VerifyMCM                    bool
 	VerifyTimelock               bool
@@ -356,7 +355,6 @@ func VerifyBuild(e cldf.Environment, cfg VerifyBuildConfig) (cldf.ChangesetOutpu
 		{"Access Controller", mcmState.AccessControllerProgram.String(), solutils.ProgAccessController, cfg.VerifyAccessController},
 		{"MCM", mcmState.McmProgram.String(), solutils.ProgMCM, cfg.VerifyMCM},
 		{"Timelock", mcmState.TimelockProgram.String(), solutils.ProgTimelock, cfg.VerifyTimelock},
-		{"CCTPTokenPool", chainState.CCTPTokenPool.String(), solutils.ProgCCTPTokenPool, cfg.VerifyCCTPTokenPool},
 	}
 	for _, bnmMetadata := range cfg.BurnMintTokenPoolMetadata {
 		verifications = append(verifications, struct {

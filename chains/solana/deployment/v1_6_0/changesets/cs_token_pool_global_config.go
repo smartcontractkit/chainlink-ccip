@@ -14,7 +14,6 @@ import (
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/shared"
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/solutils"
 	solBurnMintTokenPool "github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/burnmint_token_pool"
-	cctp_token_pool "github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/cctp_token_pool"
 	solLockReleaseTokenPool "github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/lockrelease_token_pool"
 )
 
@@ -114,17 +113,6 @@ func prepareTokenPoolGlobalConfigInit(
 		ix, err = solLockReleaseTokenPool.NewInitGlobalConfigInstruction(
 			routerProgramAddress,
 			rmnRemoteAddress,
-			configPDA,
-			authority,
-			solana.SystemProgramID,
-			tokenPool,
-			programDataAddress,
-		).ValidateAndBuild()
-	case shared.CCTPTokenPool:
-		runSafely(func() {
-			cctp_token_pool.SetProgramID(tokenPool)
-		})
-		ix, err = cctp_token_pool.NewInitGlobalConfigInstruction(
 			configPDA,
 			authority,
 			solana.SystemProgramID,

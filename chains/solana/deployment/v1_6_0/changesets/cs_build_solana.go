@@ -43,7 +43,6 @@ var programToFileMap = map[cldf.ContractType]string{
 	utils.AccessControllerProgramType: "programs/access-controller/src/lib.rs",
 	utils.McmProgramType:              "programs/mcm/src/lib.rs",
 	utils.TimelockProgramType:         "programs/timelock/src/lib.rs",
-	shared.CCTPTokenPool:              "programs/cctp-token-pool/src/lib.rs",
 }
 
 var programToVanityKey = map[cldf.ContractType]string{

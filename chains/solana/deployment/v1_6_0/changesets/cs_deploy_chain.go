@@ -52,7 +52,6 @@ func getTypeToProgramDeployName() map[cldf.ContractType]string {
 		utils.McmProgramType:              solutils.ProgMCM,
 		utils.TimelockProgramType:         solutils.ProgTimelock,
 		shared.Receiver:                   solutils.ProgTestCCIPReceiver,
-		shared.CCTPTokenPool:              solutils.ProgCCTPTokenPool,
 	}
 }
 
@@ -94,7 +93,6 @@ type UpgradeConfig struct {
 	NewRMNRemoteVersion            *semver.Version
 	NewBurnMintTokenPoolVersion    *semver.Version
 	NewLockReleaseTokenPoolVersion *semver.Version
-	NewCCTPTokenPoolVersion        *semver.Version
 	NewAccessControllerVersion     *semver.Version
 	NewMCMVersion                  *semver.Version
 	NewTimelockVersion             *semver.Version
@@ -116,7 +114,6 @@ func (cfg UpgradeConfig) Validate(e cldf.Environment, chainSelector uint64) erro
 		{name: "NewRMNRemoteVersion", version: cfg.NewRMNRemoteVersion},
 		{name: "NewBurnMintTokenPoolVersion", version: cfg.NewBurnMintTokenPoolVersion},
 		{name: "NewLockReleaseTokenPoolVersion", version: cfg.NewLockReleaseTokenPoolVersion},
-		{name: "NewCCTPTokenPoolVersion", version: cfg.NewCCTPTokenPoolVersion},
 		{name: "NewAccessControllerVersion", version: cfg.NewAccessControllerVersion},
 		{name: "NewMCMVersion", version: cfg.NewMCMVersion},
 		{name: "NewTimelockVersion", version: cfg.NewTimelockVersion},
@@ -721,38 +718,6 @@ func deployChainContractsSolana(
 		batches = appendBatchOperation(batches, chain.Selector, tokenPoolTxns)
 	}
 
-	var cctpTokenPool solana.PublicKey
-	var cctpTokenPoolTxns []mcmsTypes.Transaction
-	metadata := shared.CLLMetadata
-	switch {
-	case chainState.CCTPTokenPool.IsZero():
-		cctpTokenPool, err = DeployAndMaybeSaveToAddressBook(e, chain, ab, ds, shared.CCTPTokenPool, *common_utils.Version_1_0_0, false, metadata)
-		if err != nil {
-			return batches, fmt.Errorf("failed to deploy program: %w", err)
-		}
-	case config.UpgradeConfig.NewCCTPTokenPoolVersion != nil:
-		cctpTokenPool = chainState.CCTPTokenPool
-		cctpTokenPoolTxns, err = generateUpgradeTxns(e, chain, ab, ds, config, config.UpgradeConfig.NewCCTPTokenPoolVersion, cctpTokenPool, shared.CCTPTokenPool)
-		if err != nil {
-			return batches, fmt.Errorf("failed to generate upgrade txns: %w", err)
-		}
-	default:
-		e.Logger.Infow("Using existing CCTP token pool", "addr", chainState.CCTPTokenPool.String())
-		cctpTokenPool = chainState.CCTPTokenPool
-	}
-	if err := ensureTokenPoolGlobalConfig(
-		e,
-		chain,
-		cctpTokenPool,
-		shared.CCTPTokenPool,
-		ccipRouterProgram,
-		rmnRemoteAddress,
-		&cctpTokenPoolTxns,
-	); err != nil {
-		return batches, fmt.Errorf("failed to initialize CCTP token pool global config: %w", err)
-	}
-	batches = appendBatchOperation(batches, chain.Selector, cctpTokenPoolTxns)
-
 	// MCMS Upgrade
 	// MCMS itself is deployed once per environment, outside this changeset; it is only upgraded here.
 	mcmState, err := loadMCMSStateIfDeployed(e, chain.Selector)
@@ -812,8 +777,6 @@ func deployChainContractsSolana(
 		rmnRemoteAddress,
 		rmnRemoteConfigPDA,
 		rmnRemoteCursePDA,
-		// cctp token pool
-		cctpTokenPool,
 	}
 	lookupTableKeys = append(lookupTableKeys, burnMintTokenPools...)
 	lookupTableKeys = append(lookupTableKeys, lockReleaseTokenPools...)
