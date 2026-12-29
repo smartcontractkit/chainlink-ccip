@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {ERC20LockBox} from "../../../../pools/ERC20LockBox.sol";
-import {SiloedLockReleaseTokenPool} from "../../../../pools/SiloedLockReleaseTokenPool.sol";
+import {SiloedTokenPool} from "../../../../pools/SiloedTokenPool.sol";
 import {SiloedUSDCTokenPool} from "../../../../pools/USDC/SiloedUSDCTokenPool.sol";
 import {CrossChainToken} from "../../../../tokens/CrossChainToken.sol";
 import {USDCSetup} from "../USDCSetup.t.sol";
@@ -86,13 +86,24 @@ contract SiloedUSDCTokenPoolSetup is USDCSetup {
         AuthorizedCallers.AuthorizedCallerArgs({addedCallers: allowedCallers, removedCallers: new address[](0)})
       );
 
-    SiloedLockReleaseTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedLockReleaseTokenPool.LockBoxConfig[](2);
-    lockBoxes[0] = SiloedLockReleaseTokenPool.LockBoxConfig({
-      remoteChainSelector: SOURCE_CHAIN_SELECTOR, lockBox: address(s_sourceLockBox)
-    });
-    lockBoxes[1] = SiloedLockReleaseTokenPool.LockBoxConfig({
-      remoteChainSelector: DEST_CHAIN_SELECTOR, lockBox: address(s_destLockBox)
-    });
+    uint64[] memory sourceChainSelectors = new uint64[](1);
+    sourceChainSelectors[0] = SOURCE_CHAIN_SELECTOR;
+    s_sourceLockBox.applyChainSelectorUpdates(new uint64[](0), sourceChainSelectors);
+
+    uint64[] memory destChainSelectors = new uint64[](1);
+    destChainSelectors[0] = DEST_CHAIN_SELECTOR;
+    s_destLockBox.applyChainSelectorUpdates(new uint64[](0), destChainSelectors);
+
+    uint64[] memory lockBoxChainSelectors = new uint64[](2);
+    lockBoxChainSelectors[0] = SOURCE_CHAIN_SELECTOR;
+    lockBoxChainSelectors[1] = DEST_CHAIN_SELECTOR;
+    s_lockBox.applyChainSelectorUpdates(new uint64[](0), lockBoxChainSelectors);
+
+    SiloedTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedTokenPool.LockBoxConfig[](2);
+    lockBoxes[0] =
+      SiloedTokenPool.LockBoxConfig({remoteChainSelector: SOURCE_CHAIN_SELECTOR, lockBox: address(s_sourceLockBox)});
+    lockBoxes[1] =
+      SiloedTokenPool.LockBoxConfig({remoteChainSelector: DEST_CHAIN_SELECTOR, lockBox: address(s_destLockBox)});
     s_usdcTokenPool.configureLockBoxes(lockBoxes);
     s_usdcTokenPoolTransferLiquidity.configureLockBoxes(lockBoxes);
   }

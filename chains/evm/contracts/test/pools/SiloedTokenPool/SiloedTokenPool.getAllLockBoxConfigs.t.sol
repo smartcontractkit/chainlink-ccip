@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {ERC20LockBox} from "../../../pools/ERC20LockBox.sol";
-import {SiloedLockReleaseTokenPool} from "../../../pools/SiloedLockReleaseTokenPool.sol";
+import {SiloedTokenPool} from "../../../pools/SiloedTokenPool.sol";
 import {BaseERC20} from "../../../tokens/BaseERC20.sol";
 import {CrossChainToken} from "../../../tokens/CrossChainToken.sol";
 import {BaseTest} from "../../BaseTest.t.sol";
@@ -10,13 +10,13 @@ import {AuthorizedCallers} from "@chainlink/contracts/src/v0.8/shared/access/Aut
 
 import {IERC20} from "@openzeppelin/contracts@5.3.0/token/ERC20/IERC20.sol";
 
-contract SiloedLockReleaseTokenPool_getAllLockBoxConfigs is BaseTest {
+contract SiloedTokenPool_getAllLockBoxConfigs is BaseTest {
   uint64 internal constant CHAIN_A = 1;
   uint64 internal constant CHAIN_B = 2;
   uint64 internal constant CHAIN_C = 3;
 
   IERC20 internal s_token;
-  SiloedLockReleaseTokenPool internal s_pool;
+  SiloedTokenPool internal s_pool;
   ERC20LockBox internal s_sharedLockBox;
   ERC20LockBox internal s_isolatedLockBox;
 
@@ -43,7 +43,7 @@ contract SiloedLockReleaseTokenPool_getAllLockBoxConfigs is BaseTest {
     s_sharedLockBox = new ERC20LockBox(address(s_token));
     s_isolatedLockBox = new ERC20LockBox(address(s_token));
 
-    s_pool = new SiloedLockReleaseTokenPool(
+    s_pool = new SiloedTokenPool(
       s_token, DEFAULT_TOKEN_DECIMALS, address(0), address(s_mockRMNRemote), address(s_sourceRouter)
     );
 
@@ -67,16 +67,14 @@ contract SiloedLockReleaseTokenPool_getAllLockBoxConfigs is BaseTest {
     // - CHAIN_A: shared lockbox.
     // - CHAIN_B: shared lockbox (same as CHAIN_A).
     // - CHAIN_C: isolated lockbox.
-    SiloedLockReleaseTokenPool.LockBoxConfig[] memory lockBoxConfigs = new SiloedLockReleaseTokenPool.LockBoxConfig[](3);
-    lockBoxConfigs[0] =
-      SiloedLockReleaseTokenPool.LockBoxConfig({remoteChainSelector: CHAIN_A, lockBox: address(s_sharedLockBox)});
-    lockBoxConfigs[1] =
-      SiloedLockReleaseTokenPool.LockBoxConfig({remoteChainSelector: CHAIN_B, lockBox: address(s_sharedLockBox)});
+    SiloedTokenPool.LockBoxConfig[] memory lockBoxConfigs = new SiloedTokenPool.LockBoxConfig[](3);
+    lockBoxConfigs[0] = SiloedTokenPool.LockBoxConfig({remoteChainSelector: CHAIN_A, lockBox: address(s_sharedLockBox)});
+    lockBoxConfigs[1] = SiloedTokenPool.LockBoxConfig({remoteChainSelector: CHAIN_B, lockBox: address(s_sharedLockBox)});
     lockBoxConfigs[2] =
-      SiloedLockReleaseTokenPool.LockBoxConfig({remoteChainSelector: CHAIN_C, lockBox: address(s_isolatedLockBox)});
+      SiloedTokenPool.LockBoxConfig({remoteChainSelector: CHAIN_C, lockBox: address(s_isolatedLockBox)});
     s_pool.configureLockBoxes(lockBoxConfigs);
 
-    SiloedLockReleaseTokenPool.LockBoxConfig[] memory configs = s_pool.getAllLockBoxConfigs();
+    SiloedTokenPool.LockBoxConfig[] memory configs = s_pool.getAllLockBoxConfigs();
 
     assertEq(configs.length, 3);
     assertEq(configs[0].remoteChainSelector, CHAIN_A);

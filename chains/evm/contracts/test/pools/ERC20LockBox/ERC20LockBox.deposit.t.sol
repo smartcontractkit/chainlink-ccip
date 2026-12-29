@@ -8,10 +8,12 @@ import {ERC20LockBoxSetup} from "./ERC20LockBoxSetup.t.sol";
 import {AuthorizedCallers} from "@chainlink/contracts/src/v0.8/shared/access/AuthorizedCallers.sol";
 
 contract ERC20LockBox_deposit is ERC20LockBoxSetup {
+  uint64 internal constant CHAIN_A = 111;
+
   function testFuzz_deposit_Success(
     uint256 amount
   ) public {
-    amount = bound(amount, 1, type(uint256).max / 2);
+    amount = bound(amount, 1, INITIAL_BALANCE);
 
     uint256 lockBoxBalanceBefore = s_token.balanceOf(address(s_erc20LockBox));
     uint256 callerBalanceBefore = s_token.balanceOf(s_allowedCaller);
@@ -137,5 +139,14 @@ contract ERC20LockBox_deposit is ERC20LockBoxSetup {
 
     vm.expectRevert(abi.encodeWithSelector(ERC20LockBox.UnsupportedToken.selector, address(unsupportedToken)));
     s_erc20LockBox.deposit(address(unsupportedToken), 0, amount);
+  }
+
+  function test_deposit_RevertWhen_ChainSelectorNotAllowed() public {
+    uint256 amount = 1000e18;
+
+    vm.startPrank(s_allowedCaller);
+    s_token.approve(address(s_erc20LockBox), amount);
+    vm.expectRevert(abi.encodeWithSelector(ERC20LockBox.ChainSelectorNotAllowed.selector, CHAIN_A));
+    s_erc20LockBox.deposit(address(s_token), CHAIN_A, amount);
   }
 }

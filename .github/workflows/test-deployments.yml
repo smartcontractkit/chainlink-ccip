@@ -18,7 +18,7 @@ jobs:
       run_solana_deployment: ${{ steps.filter.outputs.run_deployment == 'true' || steps.filter.outputs.run_solana_deployment == 'true' }}
       run_evm_deployment: ${{ steps.filter.outputs.run_deployment == 'true' || steps.filter.outputs.run_evm_deployment == 'true' }}
       run_deployment: ${{ steps.filter.outputs.run_deployment == 'true' }}
-      run_crosschain_deployment: ${{ steps.filter.outputs.run_deployment == 'true' || steps.filter.outputs.run_solana_deployment == 'true' || steps.filter.outputs.run_evm_deployment == 'true' || steps.filter.outputs.run_crosschain_deployment == 'true' }}
+      run_crosschain_deployment: ${{ steps.filter.outputs.run_deployment == 'true' || steps.filter.outputs.run_crosschain_deployment == 'true' }}
     steps:
       - uses: actions/checkout@v4
       - name: Detect changes
@@ -38,6 +38,13 @@ jobs:
               - 'chains/solana/deployment/**'
             run_crosschain_deployment:
               - 'integration-tests/deployment/**'
+              # The mutable latest gethwrappers should not trigger the slow crosschain job.
+              - 'chains/evm/gobindings/generated/**'
+              - '!chains/evm/gobindings/generated/latest/**'
+              - 'chains/evm/deployment/**'
+              - 'chains/solana/gobindings/generated/**'
+              - '!chains/solana/gobindings/generated/latest/**'
+              - 'chains/solana/deployment/**'
 
   test-evm-deployments:
     needs: [detect_deployments_changes]

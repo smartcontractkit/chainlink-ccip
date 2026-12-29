@@ -2,7 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {ERC20LockBox} from "../../../pools/ERC20LockBox.sol";
-import {SiloedLockReleaseTokenPool} from "../../../pools/SiloedLockReleaseTokenPool.sol";
+import {SiloedTokenPool} from "../../../pools/SiloedTokenPool.sol";
 import {TokenPool} from "../../../pools/TokenPool.sol";
 import {BaseERC20} from "../../../tokens/BaseERC20.sol";
 import {CrossChainToken} from "../../../tokens/CrossChainToken.sol";
@@ -11,10 +11,10 @@ import {AuthorizedCallers} from "@chainlink/contracts/src/v0.8/shared/access/Aut
 
 import {IERC20} from "@openzeppelin/contracts@5.3.0/token/ERC20/IERC20.sol";
 
-contract SiloedLockReleaseTokenPool_configureLockBoxes is BaseTest {
+contract SiloedTokenPool_configureLockBoxes is BaseTest {
   uint64 internal constant SILOED_CHAIN_SELECTOR = DEST_CHAIN_SELECTOR + 5;
 
-  SiloedLockReleaseTokenPool internal s_pool;
+  SiloedTokenPool internal s_pool;
   CrossChainToken internal s_token;
 
   function setUp() public override {
@@ -28,7 +28,7 @@ contract SiloedLockReleaseTokenPool_configureLockBoxes is BaseTest {
     );
     deal(address(s_token), OWNER, type(uint256).max);
 
-    s_pool = new SiloedLockReleaseTokenPool(
+    s_pool = new SiloedTokenPool(
       IERC20(address(s_token)), DEFAULT_TOKEN_DECIMALS, address(0), address(s_mockRMNRemote), address(s_sourceRouter)
     );
 
@@ -58,10 +58,9 @@ contract SiloedLockReleaseTokenPool_configureLockBoxes is BaseTest {
       AuthorizedCallers.AuthorizedCallerArgs({addedCallers: allowedCallers, removedCallers: new address[](0)})
     );
 
-    SiloedLockReleaseTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedLockReleaseTokenPool.LockBoxConfig[](1);
-    lockBoxes[0] = SiloedLockReleaseTokenPool.LockBoxConfig({
-      remoteChainSelector: SILOED_CHAIN_SELECTOR, lockBox: address(siloLockBox)
-    });
+    SiloedTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedTokenPool.LockBoxConfig[](1);
+    lockBoxes[0] =
+      SiloedTokenPool.LockBoxConfig({remoteChainSelector: SILOED_CHAIN_SELECTOR, lockBox: address(siloLockBox)});
     s_pool.configureLockBoxes(lockBoxes);
 
     assertEq(address(s_pool.getLockBox(SILOED_CHAIN_SELECTOR)), address(siloLockBox));
@@ -70,19 +69,17 @@ contract SiloedLockReleaseTokenPool_configureLockBoxes is BaseTest {
   function test_configureLockBoxes_RevertWhen_InvalidToken() public {
     address wrongToken = address(999);
     ERC20LockBox invalidLockBox = new ERC20LockBox(wrongToken);
-    SiloedLockReleaseTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedLockReleaseTokenPool.LockBoxConfig[](1);
-    lockBoxes[0] = SiloedLockReleaseTokenPool.LockBoxConfig({
-      remoteChainSelector: SILOED_CHAIN_SELECTOR, lockBox: address(invalidLockBox)
-    });
+    SiloedTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedTokenPool.LockBoxConfig[](1);
+    lockBoxes[0] =
+      SiloedTokenPool.LockBoxConfig({remoteChainSelector: SILOED_CHAIN_SELECTOR, lockBox: address(invalidLockBox)});
 
     vm.expectRevert(abi.encodeWithSelector(TokenPool.InvalidToken.selector, address(s_token)));
     s_pool.configureLockBoxes(lockBoxes);
   }
 
   function test_configureLockBoxes_RevertWhen_ZeroAddressInvalid() public {
-    SiloedLockReleaseTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedLockReleaseTokenPool.LockBoxConfig[](1);
-    lockBoxes[0] =
-      SiloedLockReleaseTokenPool.LockBoxConfig({remoteChainSelector: SILOED_CHAIN_SELECTOR, lockBox: address(0)});
+    SiloedTokenPool.LockBoxConfig[] memory lockBoxes = new SiloedTokenPool.LockBoxConfig[](1);
+    lockBoxes[0] = SiloedTokenPool.LockBoxConfig({remoteChainSelector: SILOED_CHAIN_SELECTOR, lockBox: address(0)});
 
     vm.expectRevert(abi.encodeWithSelector(TokenPool.ZeroAddressInvalid.selector));
     s_pool.configureLockBoxes(lockBoxes);

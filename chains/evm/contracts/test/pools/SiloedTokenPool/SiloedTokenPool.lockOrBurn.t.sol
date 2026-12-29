@@ -5,9 +5,9 @@ import {ILockBox} from "../../../interfaces/ILockBox.sol";
 import {IPoolV2} from "../../../interfaces/IPoolV2.sol";
 
 import {Pool} from "../../../libraries/Pool.sol";
-import {SiloedLockReleaseTokenPool} from "../../../pools/SiloedLockReleaseTokenPool.sol";
+import {SiloedTokenPool} from "../../../pools/SiloedTokenPool.sol";
 import {TokenPool} from "../../../pools/TokenPool.sol";
-import {SiloedLockReleaseTokenPoolSetup} from "./SiloedLockReleaseTokenPoolSetup.t.sol";
+import {SiloedTokenPoolSetup} from "./SiloedTokenPoolSetup.t.sol";
 
 import {IERC20} from "@openzeppelin/contracts@5.3.0/token/ERC20/IERC20.sol";
 
@@ -44,7 +44,7 @@ contract MockLockBoxWithDanglingAllowance is ILockBox {
   }
 }
 
-contract SiloedLockReleaseTokenPool_lockOrBurn is SiloedLockReleaseTokenPoolSetup {
+contract SiloedTokenPool_lockOrBurn is SiloedTokenPoolSetup {
   uint256 public constant AMOUNT = 10e18;
 
   function test_lockOrBurn_SiloedFunds() public {
@@ -159,9 +159,9 @@ contract SiloedLockReleaseTokenPool_lockOrBurn is SiloedLockReleaseTokenPoolSetu
 
     // Configure the mock lockbox for a new chain selector.
     uint64 testChainSelector = 99999;
-    SiloedLockReleaseTokenPool.LockBoxConfig[] memory lockBoxConfigs = new SiloedLockReleaseTokenPool.LockBoxConfig[](1);
+    SiloedTokenPool.LockBoxConfig[] memory lockBoxConfigs = new SiloedTokenPool.LockBoxConfig[](1);
     lockBoxConfigs[0] =
-      SiloedLockReleaseTokenPool.LockBoxConfig({remoteChainSelector: testChainSelector, lockBox: address(mockLockBox)});
+      SiloedTokenPool.LockBoxConfig({remoteChainSelector: testChainSelector, lockBox: address(mockLockBox)});
     s_siloedLockReleaseTokenPool.configureLockBoxes(lockBoxConfigs);
 
     // Configure chain for the pool.

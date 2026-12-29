@@ -2,15 +2,19 @@
 pragma solidity ^0.8.24;
 
 import {ERC20LockBox} from "../../../pools/ERC20LockBox.sol";
+import {BaseERC20} from "../../../tokens/BaseERC20.sol";
+import {CrossChainToken} from "../../../tokens/CrossChainToken.sol";
 import {ERC20LockBoxSetup} from "./ERC20LockBoxSetup.t.sol";
 import {AuthorizedCallers} from "@chainlink/contracts/src/v0.8/shared/access/AuthorizedCallers.sol";
 
 contract ERC20LockBox_withdraw is ERC20LockBoxSetup {
+  uint64 internal constant CHAIN_A = 111;
+
   function testFuzz_withdraw(
     uint256 amount
   ) public {
     vm.assume(amount != 0);
-    amount = bound(amount, 1, type(uint256).max / 2);
+    amount = bound(amount, 1, INITIAL_BALANCE);
 
     _depositTokens(amount);
 
@@ -174,5 +178,35 @@ contract ERC20LockBox_withdraw is ERC20LockBoxSetup {
     vm.expectRevert(abi.encodeWithSelector(ERC20LockBox.InsufficientBalance.selector, withdrawAmount, depositAmount));
 
     s_erc20LockBox.withdraw(address(s_token), 0, withdrawAmount, s_recipient);
+  }
+
+  function test_withdraw_RevertWhen_UnsupportedToken() public {
+    uint256 amount = 1000e18;
+    CrossChainToken unsupportedToken = new CrossChainToken(
+      BaseERC20.ConstructorParams({
+        name: "BAD",
+        symbol: "BAD",
+        decimals: 18,
+        maxSupply: 0,
+        preMint: 0,
+        preMintRecipient: address(0),
+        ccipAdmin: OWNER
+      }),
+      OWNER,
+      OWNER
+    );
+
+    vm.startPrank(s_allowedCaller);
+    vm.expectRevert(abi.encodeWithSelector(ERC20LockBox.UnsupportedToken.selector, address(unsupportedToken)));
+
+    s_erc20LockBox.withdraw(address(unsupportedToken), 0, amount, s_recipient);
+  }
+
+  function test_withdraw_RevertWhen_ChainSelectorNotAllowed() public {
+    uint256 amount = 1000e18;
+
+    vm.startPrank(s_allowedCaller);
+    vm.expectRevert(abi.encodeWithSelector(ERC20LockBox.ChainSelectorNotAllowed.selector, CHAIN_A));
+    s_erc20LockBox.withdraw(address(s_token), CHAIN_A, amount, s_recipient);
   }
 }
