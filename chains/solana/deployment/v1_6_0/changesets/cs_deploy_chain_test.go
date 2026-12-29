@@ -16,6 +16,7 @@ import (
 
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/shared"
 	solanastateview "github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/shared/stateview/solana"
+	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/utils"
 )
 
 func testRef(chainSel uint64, address string, contractType string, version string, qualifier string, labels ...string) datastore.AddressRef {
@@ -127,4 +128,71 @@ func TestDeployChainContractsConfigRejectsMCMSDeploy(t *testing.T) {
 
 	cfg.MCMSWithTimelockConfig = nil
 	require.NoError(t, cfg.Validate(cldf.Environment{}, state))
+}
+
+func TestDeployChainContractsConfigRejectsOldContractVersions(t *testing.T) {
+	t.Parallel()
+	sel := chainsel.SOLANA_MAINNET.Selector
+	state := solanastateview.CCIPOnChainState{SolChains: map[uint64]solanastateview.CCIPChainState{
+		sel: {Router: solana.NewWallet().PublicKey()},
+	}}
+	baseCfg := func() DeployChainContractsConfig {
+		return DeployChainContractsConfig{
+			HomeChainSelector: chainsel.ETHEREUM_MAINNET.Selector,
+			ChainSelector:     sel,
+		}
+	}
+
+	cfg := baseCfg()
+	cfg.BuildConfig = &BuildSolanaConfig{SolanaContractVersion: utils.VersionSolanaV1_6_4}
+	require.ErrorContains(t, cfg.Validate(cldf.Environment{}, state), "minimum supported version is 1.6.5")
+
+	cfg.BuildConfig = &BuildSolanaConfig{SolanaContractVersion: utils.VersionSolanaV1_6_5}
+	require.NoError(t, cfg.Validate(cldf.Environment{}, state))
+
+	cfg = baseCfg()
+	cfg.UpgradeConfig.NewBurnMintTokenPoolVersion = semver.MustParse("1.6.4")
+	require.ErrorContains(t, cfg.Validate(cldf.Environment{}, state), "NewBurnMintTokenPoolVersion")
+
+	cfg.UpgradeConfig.NewBurnMintTokenPoolVersion = semver.MustParse("1.6.5")
+	require.NoError(t, cfg.Validate(cldf.Environment{}, state))
+}
+
+func TestBuildSolanaRejectsOldContractVersion(t *testing.T) {
+	t.Parallel()
+	err := BuildSolana(cldf.Environment{}, BuildSolanaConfig{SolanaContractVersion: utils.VersionSolanaV1_6_4})
+	require.ErrorContains(t, err, "minimum supported version is 1.6.5")
+}
+
+func TestBuildSolanaConfigValidate(t *testing.T) {
+	t.Parallel()
+	base := BuildSolanaConfig{SolanaContractVersion: utils.VersionSolanaV1_6_5}
+	require.NoError(t, base.Validate())
+
+	cfg := base
+	cfg.LocalBuild.GenerateProgramKeys = []cldf.ContractType{shared.BurnMintTokenPool}
+	require.ErrorContains(t, cfg.Validate(), "requires localBuild.buildLocally=true")
+
+	cfg.LocalBuild.BuildLocally = true
+	require.NoError(t, cfg.Validate())
+
+	cfg.LocalBuild.GenerateProgramKeys = append(cfg.LocalBuild.GenerateProgramKeys, shared.BurnMintTokenPool)
+	require.ErrorContains(t, cfg.Validate(), "duplicate program type")
+
+	cfg = base
+	cfg.LocalBuild.BuildLocally = true
+	cfg.LocalBuild.GenerateProgramKeys = []cldf.ContractType{shared.BurnMintTokenPool}
+	cfg.LocalBuild.UpgradeKeys = map[cldf.ContractType]string{shared.BurnMintTokenPool: solana.NewWallet().PublicKey().String()}
+	require.ErrorContains(t, cfg.Validate(), "cannot set both localBuild.upgradeKeys")
+
+	cfg = base
+	cfg.LocalBuild.BuildLocally = true
+	cfg.LocalBuild.GenerateProgramKeys = []cldf.ContractType{shared.Router}
+	cfg.LocalBuild.GenerateVanityKeys = true
+	require.ErrorContains(t, cfg.Validate(), "cannot set both localBuild.generateVanityKeys")
+
+	cfg = base
+	cfg.LocalBuild.BuildLocally = true
+	cfg.LocalBuild.GenerateProgramKeys = []cldf.ContractType{"UnknownProgram"}
+	require.ErrorContains(t, cfg.Validate(), "unknown program type")
 }

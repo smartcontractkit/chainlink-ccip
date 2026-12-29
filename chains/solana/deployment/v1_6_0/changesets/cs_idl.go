@@ -38,7 +38,6 @@ type IDLConfig struct {
 	BurnMintTokenPoolMetadata    []string                          // whether to upload the IDL for the token pool (keyed my client identifier (metadata))
 	LockReleaseTokenPoolMetadata []string                          // metadata for the lock release token pool (keyed my client identifier (metadata))
 	MCMS                         *cldfproposalutils.TimelockConfig // timelock config for mcms
-	CCTPTokenPool                bool
 	IdlSpace                     uint64
 }
 
@@ -400,10 +399,6 @@ func getAffectedPrograms(e cldf.Environment, c IDLConfig, chainState solanastate
 	for _, lrMetadata := range c.LockReleaseTokenPoolMetadata {
 		tokenPool := chainState.GetActiveTokenPool(shared.LockReleaseTokenPool, lrMetadata)
 		programs[tokenPool] = solutils.ProgLockReleaseTokenPool
-	}
-	if c.CCTPTokenPool {
-		tokenPool := chainState.GetActiveTokenPool(shared.CCTPTokenPool, shared.CLLMetadata)
-		programs[tokenPool] = solutils.ProgCCTPTokenPool
 	}
 	mcmState, err := loadMCMSStateIfDeployed(e, chain.Selector)
 	if err != nil {

@@ -2,9 +2,11 @@ package token_pools
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 
 	"github.com/gagliardetto/solana-go"
+	solRpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/deployment/utils"
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/base_token_pool"
 	"github.com/smartcontractkit/chainlink-ccip/chains/solana/utils/state"
@@ -95,12 +97,16 @@ func initGlobalConfigTokenPool(
 
 	configPDA, _, _ := state.FindConfigPDA(input.TokenPool)
 
-	// Check if already initialized.
-	var chainConfig base_token_pool.BaseConfig
-	_ = chain.GetAccountDataBorshInto(b.GetContext(), configPDA, &chainConfig)
-	if !chainConfig.TokenProgram.IsZero() {
+	// Check if the config account already exists. Checking account existence (not decoding a
+	// version-specific layout) makes reruns idempotent across program versions.
+	_, err = chain.Client.GetAccountInfo(b.GetContext(), configPDA)
+	switch {
+	case err == nil:
 		b.Logger.Info(p.LogName+" global config already initialized for token pool:", input.TokenPool.String())
 		return sequences.OnChainOutput{}, nil
+	case errors.Is(err, solRpc.ErrNotFound):
+	default:
+		return sequences.OnChainOutput{}, fmt.Errorf("failed to check %s global config account %s: %w", p.LogName, configPDA, err)
 	}
 
 	ixn, err := p.BuildInitIx(configPDA, upgradeAuthority, programData.Address)

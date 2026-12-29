@@ -116,6 +116,25 @@ func OnboardTokenPoolsForSelfServe(e cldf.Environment, cfg OnboardTokenPoolsForS
 		if proposeTokenAdminRegistryAdminIx != nil {
 			tokenInstructions = append(tokenInstructions, proposeTokenAdminRegistryAdminIx)
 		}
+		globalConfigInit, err := prepareTokenPoolGlobalConfigInit(
+			e,
+			solChainState.chain,
+			currentTokenPoolSolanaState.tokenPoolProgramID,
+			registerTokenConfig.PoolType,
+			routerState.routerProgramID,
+			solChainState.chainState.RMNRemote,
+		)
+		if err != nil {
+			return cldf.ChangesetOutput{}, fmt.Errorf("failed to prepare token pool global config initialization: %w", err)
+		}
+		if globalConfigInit != nil {
+			if globalConfigInit.UseMCMS != (cfg.MCMS != nil) {
+				return cldf.ChangesetOutput{}, fmt.Errorf("token pool program %s upgrade authority %s does not match MCMS config presence", currentTokenPoolSolanaState.tokenPoolProgramID, globalConfigInit.Authority)
+			}
+			if !globalConfigInit.UseMCMS {
+				tokenInstructions = append(tokenInstructions, globalConfigInit.Instruction)
+			}
+		}
 		var initializeTokenPoolIx solana.Instruction
 		// Initialize Token Pool in CLL Program
 		initializeTokenPoolIx, err = generateInitializeCLLTokenPoolIx(e, registerTokenConfig, currentTokenPoolSolanaState, solChainState)
@@ -140,6 +159,13 @@ func OnboardTokenPoolsForSelfServe(e cldf.Environment, cfg OnboardTokenPoolsForS
 					Ix:           proposeTokenAdminRegistryAdminIx,
 					ProgramID:    routerState.routerProgramID.String(),
 					ContractType: shared.Router,
+				})
+			}
+			if globalConfigInit != nil && globalConfigInit.UseMCMS {
+				inputs = append(inputs, MCMSTxParams{
+					Ix:           globalConfigInit.Instruction,
+					ProgramID:    currentTokenPoolSolanaState.tokenPoolProgramID.String(),
+					ContractType: registerTokenConfig.PoolType,
 				})
 			}
 			if initializeTokenPoolIx != nil {

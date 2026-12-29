@@ -14,7 +14,6 @@ import (
 	mcmsTypes "github.com/smartcontractkit/mcms/types"
 
 	solBaseTokenPool "github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/base_token_pool"
-	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/cctp_token_pool"
 	solTestTokenPool "github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/test_token_pool"
 	solTokenUtil "github.com/smartcontractkit/chainlink-ccip/chains/solana/utils/tokens"
 
@@ -70,148 +69,8 @@ func isSupportedChain(chain cldf_solana.Chain, solTokenPubKey, solPoolAddress so
 			return false, solBaseTokenPool.BaseChain{}, nil
 		}
 		base = remoteChainConfigAccount.Base
-	case shared.CCTPTokenPool:
-		var remoteChainConfigAccount cctp_token_pool.ChainConfig
-		err = chain.GetAccountDataBorshInto(context.Background(), remoteChainConfigPDA, &remoteChainConfigAccount)
-		if err != nil { // not a supported chain for this combination of token and pool type
-			return false, solBaseTokenPool.BaseChain{}, nil
-		}
-		base = remoteChainConfigAccount.Base
 	}
 	return true, base, nil
-}
-
-type SyncDomainConfig struct {
-	ChainSelector uint64
-	// cctpChainConfigMap maps chain selectors to their associated CctpChainConfig
-	CCTPChainConfigMap map[uint64]CctpChainConfig
-	MCMS               *cldfproposalutils.TimelockConfig
-}
-
-type CctpChainConfig struct {
-	Domain            uint32
-	DestinationCaller solana.PublicKey
-}
-
-func (cfg SyncDomainConfig) Validate(e cldf.Environment, chainState solanastateview.CCIPChainState) error {
-	// Validate map contains configs
-	if len(cfg.CCTPChainConfigMap) == 0 {
-		return errors.New("CCTP chain config map is empty")
-	}
-	// Validate USDC pool exists in state
-	if chainState.CCTPTokenPool.IsZero() {
-		return errors.New("CCTP token pool does not exist in state")
-	}
-	chain := e.BlockChains.SolanaChains()[cfg.ChainSelector]
-	if err := solanastateview.ValidateOwnershipSolana(&e, chain, cfg.MCMS != nil, chainState.CCTPTokenPool, shared.CCTPTokenPool, chainState.USDCToken); err != nil {
-		return fmt.Errorf("failed to validate ownership for cctp token pool: %w", err)
-	}
-	// Validate chain configs are initialized for each chain selector
-	for chainSel := range cfg.CCTPChainConfigMap {
-		supported, _, err := isSupportedChain(chain, chainState.USDCToken, chainState.CCTPTokenPool, shared.CCTPTokenPool, chainSel)
-		if err != nil {
-			return fmt.Errorf("failed to validate if remote chain %d is supported: %w", chainSel, err)
-		}
-		if !supported {
-			return fmt.Errorf("chain config not initialized for selector %d", chainSel)
-		}
-	}
-	return nil
-}
-
-// SyncDomain adds or removes CCTP domain configs from the Solana CCTP token pool
-func SyncDomain(e cldf.Environment, cfg SyncDomainConfig) (cldf.ChangesetOutput, error) {
-	e.Logger.Infow("Syncing USDC domains", "cfg", cfg)
-	state, err := solanastateview.LoadOnchainStateSolana(e)
-	if err != nil {
-		return cldf.ChangesetOutput{}, err
-	}
-	chainState := state.SolChains[cfg.ChainSelector]
-	if err := cfg.Validate(e, chainState); err != nil {
-		return cldf.ChangesetOutput{}, err
-	}
-	chain := e.BlockChains.SolanaChains()[cfg.ChainSelector]
-
-	cctpTokenPool := chainState.CCTPTokenPool
-	usdcToken := chainState.USDCToken
-
-	useMcms := solanastateview.IsSolanaProgramOwnedByTimelock(
-		&e,
-		chain,
-		chainState,
-		shared.CCTPTokenPool,
-		usdcToken,
-		shared.CLLMetadata,
-	)
-	timelockSignerPDA, err := FetchTimelockSigner(e, cfg.ChainSelector)
-	if err != nil {
-		return cldf.ChangesetOutput{}, fmt.Errorf("failed to fetch timelock signer: %w", err)
-	}
-	var authority solana.PublicKey
-	if useMcms {
-		// If MCMS is used, the authority is the timelock signer PDA
-		authority = timelockSignerPDA
-	} else {
-		// If MCMS is not used, the authority is the deployer key
-		authority = chain.DeployerKey.PublicKey()
-	}
-
-	statePDA, err := solTokenUtil.TokenPoolConfigAddress(usdcToken, cctpTokenPool)
-	if err != nil {
-		return cldf.ChangesetOutput{}, fmt.Errorf("failed to calculate token pool config PDA: %w", err)
-	}
-
-	var txns []mcmsTypes.Transaction
-	runSafely(func() {
-		cctp_token_pool.SetProgramID(cctpTokenPool)
-	})
-	for remoteChainSel, cctpConfig := range cfg.CCTPChainConfigMap {
-		e.Logger.Infow("Setting up USDC token pool CCTP config for remote chain", "remote_chain_selector", remoteChainSel, "domain", cctpConfig.Domain, "destination_caller", cctpConfig.DestinationCaller.String())
-
-		chainConfigPDA, _, err := solTokenUtil.TokenPoolChainConfigPDA(remoteChainSel, usdcToken, cctpTokenPool)
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to calculate token pool config PDA: %w", err)
-		}
-
-		ix, err := cctp_token_pool.NewEditChainRemoteConfigCctpInstruction(
-			remoteChainSel,
-			usdcToken,
-			cctp_token_pool.CctpChain{
-				DomainId:          cctpConfig.Domain,
-				DestinationCaller: cctpConfig.DestinationCaller,
-			},
-			statePDA,
-			chainConfigPDA,
-			authority,
-		).ValidateAndBuild()
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to generate instructions: %w", err)
-		}
-		if useMcms {
-			err := appendTxs([]solana.Instruction{ix}, cctpTokenPool, shared.CCTPTokenPool, &txns)
-			if err != nil {
-				return cldf.ChangesetOutput{}, fmt.Errorf("failed to generate mcms txn: %w", err)
-			}
-		} else {
-			if err := chain.Confirm([]solana.Instruction{ix}); err != nil {
-				return cldf.ChangesetOutput{}, fmt.Errorf("failed to confirm instructions: %w", err)
-			}
-		}
-	}
-
-	if len(txns) > 0 {
-		proposal, err := BuildProposalsForTxnsWithConfig(
-			e, cfg.ChainSelector, "proposal to edit USDC token pool CCTP config in Solana", cfg.MCMS, txns,
-		)
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to build proposal: %w", err)
-		}
-		return cldf.ChangesetOutput{
-			MCMSTimelockProposals: []mcms.TimelockProposal{*proposal},
-		}, nil
-	}
-
-	return cldf.ChangesetOutput{}, nil
 }
 
 // get diff of pool addresses
@@ -244,11 +103,9 @@ func getPoolPDAs(
 
 type TokenPoolConfig struct {
 	// a pool pda is uniquely identified by (solTokenPubKey, poolType, metadata)
-	PoolType                 cldf.ContractType
-	TokenPubKey              solana.PublicKey
-	Metadata                 string           // tag to identify which client/cll token pool executable to use
-	CCTPTokenMessengerMinter solana.PublicKey // required if PoolType is CCTPTokenPool
-	CCTPMessageTransmitter   solana.PublicKey // required if PoolType is CCTPTokenPool
+	PoolType    cldf.ContractType
+	TokenPubKey solana.PublicKey
+	Metadata    string // tag to identify which client/cll token pool executable to use
 }
 
 type AddTokenPoolAndLookupTableConfig struct {
@@ -336,14 +193,6 @@ func (cfg AddTokenPoolAndLookupTableConfig) Validate(e cldf.Environment, chainSt
 		}
 		if tokenPoolCfg.PoolType == "" {
 			return errors.New("pool type must be defined")
-		}
-		if tokenPoolCfg.PoolType == shared.CCTPTokenPool {
-			if tokenPoolCfg.CCTPMessageTransmitter.IsZero() {
-				return errors.New("cctp message transmitter is empty")
-			}
-			if tokenPoolCfg.CCTPTokenMessengerMinter.IsZero() {
-				return errors.New("cctp messenger minter is empty")
-			}
 		}
 		if err := chainState.ValidatePoolDeployment(&e, tokenPoolCfg.PoolType, cfg.ChainSelector, tokenPoolCfg.TokenPubKey, false, tokenPoolCfg.Metadata); err != nil {
 			return err
@@ -470,27 +319,32 @@ func AddTokenPoolAndLookupTable(e cldf.Environment, cfg AddTokenPoolAndLookupTab
 				programData.Address,
 				configPDA,
 			).ValidateAndBuild()
-		case shared.CCTPTokenPool:
-			runSafely(func() {
-				cctp_token_pool.SetProgramID(tokenPool)
-			})
-			// initialize token pool for token
-			poolInitI, err = cctp_token_pool.NewInitializeInstruction(
-				routerProgramAddress,
-				rmnRemoteAddress,
-				poolConfigPDA,
-				tokenPubKey,
-				authority,
-				solana.SystemProgramID,
-				tokenPool,
-				programData.Address,
-				configPDA,
-			).ValidateAndBuild()
 		default:
 			return cldf.ChangesetOutput{}, fmt.Errorf("invalid pool type: %s", tokenPoolCfg.PoolType)
 		}
 		if err != nil {
 			return cldf.ChangesetOutput{}, fmt.Errorf("failed to generate instructions: %w", err)
+		}
+
+		// Initialize the global config first when it is missing: token pool initialization
+		// requires the global config PDA to exist. Existing global configs are a no-op.
+		globalConfigInit, err := prepareTokenPoolGlobalConfigInit(e, chain, tokenPool, tokenPoolCfg.PoolType, routerProgramAddress, rmnRemoteAddress)
+		if err != nil {
+			return cldf.ChangesetOutput{}, fmt.Errorf("failed to prepare token pool global config initialization: %w", err)
+		}
+		if globalConfigInit != nil {
+			if globalConfigInit.UseMCMS != authority.Equals(timelockSignerPDA) {
+				return cldf.ChangesetOutput{}, fmt.Errorf("token pool program %s upgrade authority %s does not match the expected MCMS mode (timelock signer %s)", tokenPool, globalConfigInit.Authority, timelockSignerPDA)
+			}
+			if globalConfigInit.UseMCMS {
+				tx, err := BuildMCMSTxn(globalConfigInit.Instruction, tokenPool.String(), tokenPoolCfg.PoolType)
+				if err != nil {
+					return cldf.ChangesetOutput{}, fmt.Errorf("failed to create global config transaction: %w", err)
+				}
+				txns = append(txns, *tx)
+			} else {
+				instructions = append(instructions, globalConfigInit.Instruction)
+			}
 		}
 
 		if authority.Equals(timelockSignerPDA) {
@@ -549,13 +403,11 @@ func AddTokenPoolAndLookupTable(e cldf.Environment, cfg AddTokenPoolAndLookupTab
 
 		// add token pool lookup table
 		csOutput, err := AddTokenPoolLookupTable(e, TokenPoolLookupTableConfig{
-			ChainSelector:            cfg.ChainSelector,
-			TokenPubKey:              tokenPoolCfg.TokenPubKey,
-			PoolType:                 tokenPoolCfg.PoolType,
-			Metadata:                 tokenPoolCfg.Metadata,
-			CCTPTokenMessengerMinter: tokenPoolCfg.CCTPTokenMessengerMinter,
-			CCTPMessageTransmitter:   tokenPoolCfg.CCTPMessageTransmitter,
-			ForceDatastoreOverwrite:  cfg.ForceDatastoreOverwrite,
+			ChainSelector:           cfg.ChainSelector,
+			TokenPubKey:             tokenPoolCfg.TokenPubKey,
+			PoolType:                tokenPoolCfg.PoolType,
+			Metadata:                tokenPoolCfg.Metadata,
+			ForceDatastoreOverwrite: cfg.ForceDatastoreOverwrite,
 		})
 		if err != nil {
 			return cldf.ChangesetOutput{}, fmt.Errorf("failed to add token pool lookup table: %w", err)
@@ -745,7 +597,6 @@ func InitGlobalConfigTokenPoolProgram(e cldf.Environment, cfg TokenPoolConfigWit
 	if err != nil {
 		return cldf.ChangesetOutput{}, err
 	}
-	solChainState := state.SolChains[cfg.ChainSelector]
 	if err := cfg.ValidateForGlobalInit(); err != nil {
 		return cldf.ChangesetOutput{}, err
 	}
@@ -753,86 +604,23 @@ func InitGlobalConfigTokenPoolProgram(e cldf.Environment, cfg TokenPoolConfigWit
 	chainState := state.SolChains[cfg.ChainSelector]
 	routerProgramAddress, _, _ := chainState.GetRouterInfo()
 	rmnRemoteAddress := chainState.RMNRemote
-	timelockSignerPDA, err := FetchTimelockSigner(e, cfg.ChainSelector)
-	if err != nil {
-		return cldf.ChangesetOutput{}, fmt.Errorf("failed to fetch timelock signer: %w", err)
-	}
 
 	var txns []mcmsTypes.Transaction
 	for _, tokenPoolCfg := range cfg.TokenPoolConfigs {
-		tokenPool := solChainState.GetActiveTokenPool(tokenPoolCfg.PoolType, tokenPoolCfg.Metadata)
-
-		useMcms := solanastateview.IsSolanaProgramOwnedByTimelock(
-			&e,
+		tokenPool := chainState.GetActiveTokenPool(tokenPoolCfg.PoolType, tokenPoolCfg.Metadata)
+		if tokenPool.IsZero() {
+			return cldf.ChangesetOutput{}, fmt.Errorf("token pool program not found for type %s and metadata %q", tokenPoolCfg.PoolType, tokenPoolCfg.Metadata)
+		}
+		if err := ensureTokenPoolGlobalConfig(
+			e,
 			chain,
-			solChainState,
+			tokenPool,
 			tokenPoolCfg.PoolType,
-			tokenPoolCfg.TokenPubKey,
-			tokenPoolCfg.Metadata,
-		)
-		var authority solana.PublicKey
-		if useMcms {
-			// If MCMS is used, the authority is the timelock signer PDA
-			authority = timelockSignerPDA
-		} else {
-			// If MCMS is not used, the authority is the deployer key
-			authority = chain.DeployerKey.PublicKey()
-		}
-
-		var configPDA solana.PublicKey
-		// Global Configuration
-		configPDA, err = TokenPoolGlobalConfigPDA(tokenPool)
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to get solana token pool global config PDA: %w", err)
-		}
-
-		// If configPDA already exists, we assume the global config is already initialized
-		if _, err := chain.Client.GetAccountInfo(context.Background(), configPDA); err == nil {
-			e.Logger.Infow("Global config already initialized", "configPDA", configPDA.String())
-			return cldf.ChangesetOutput{}, nil
-		}
-
-		programData, err := getSolProgramData(e, chain, tokenPool)
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to get solana token pool program data: %w", err)
-		}
-
-		var initGlobalConfigIx solana.Instruction
-		switch tokenPoolCfg.PoolType {
-		case shared.BurnMintTokenPool:
-			runSafely(func() {
-				solBurnMintTokenPool.SetProgramID(tokenPool)
-			})
-			initGlobalConfigIx, err = solBurnMintTokenPool.NewInitGlobalConfigInstruction(routerProgramAddress, rmnRemoteAddress, configPDA, authority, solana.SystemProgramID, tokenPool, programData.Address).ValidateAndBuild()
-		case shared.LockReleaseTokenPool:
-			runSafely(func() {
-				solLockReleaseTokenPool.SetProgramID(tokenPool)
-			})
-			initGlobalConfigIx, err = solLockReleaseTokenPool.NewInitGlobalConfigInstruction(routerProgramAddress, rmnRemoteAddress, configPDA, authority, solana.SystemProgramID, tokenPool, programData.Address).ValidateAndBuild()
-		case shared.CCTPTokenPool:
-			// CCTP token pool should not need separate global config initialization in normal use cases. Global config is initialized in the deployment changeset.
-			runSafely(func() {
-				cctp_token_pool.SetProgramID(tokenPool)
-			})
-			initGlobalConfigIx, err = cctp_token_pool.NewInitGlobalConfigInstruction(configPDA, authority, solana.SystemProgramID, tokenPool, programData.Address).ValidateAndBuild()
-		default:
-			return cldf.ChangesetOutput{}, fmt.Errorf("invalid token pool type: %w", err)
-		}
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to build ix to init global config: %w", err)
-		}
-
-		instructions := []solana.Instruction{initGlobalConfigIx}
-
-		if useMcms {
-			err := appendTxs(instructions, tokenPool, tokenPoolCfg.PoolType, &txns)
-			if err != nil {
-				return cldf.ChangesetOutput{}, fmt.Errorf("failed to generate mcms txn: %w", err)
-			}
-		} else {
-			if err := chain.Confirm(instructions); err != nil {
-				return cldf.ChangesetOutput{}, fmt.Errorf("failed to confirm instructions: %w", err)
-			}
+			routerProgramAddress,
+			rmnRemoteAddress,
+			&txns,
+		); err != nil {
+			return cldf.ChangesetOutput{}, fmt.Errorf("failed to initialize global config for token pool %s: %w", tokenPool, err)
 		}
 	}
 
@@ -1309,27 +1097,6 @@ func SetupTokenPoolForRemoteChain(e cldf.Environment, cfg SetupTokenPoolForRemot
 					}
 				}
 			}
-		case shared.CCTPTokenPool:
-			runSafely(func() {
-				cctp_token_pool.SetProgramID(tokenPool)
-			})
-			for evmChainSelector, evmRemoteConfig := range remoteTokenPoolConfig.EVMRemoteConfigs {
-				e.Logger.Infow("Setting up CCTP token pool for remote chain", "remote_chain_selector", evmChainSelector, "token_pubkey", tokenPubKey.String())
-				chainIxs, err := getInstructionsForCCTP(e, chain, envState, solChainState, remoteTokenPoolConfig, evmChainSelector, evmRemoteConfig)
-				if err != nil {
-					return cldf.ChangesetOutput{}, fmt.Errorf("failed to generate instructions: %w", err)
-				}
-				if useMcms {
-					err := appendTxs(chainIxs, tokenPool, remoteTokenPoolConfig.SolPoolType, &txns)
-					if err != nil {
-						return cldf.ChangesetOutput{}, fmt.Errorf("failed to generate mcms txn: %w", err)
-					}
-				} else {
-					if err := chain.Confirm(chainIxs); err != nil {
-						return cldf.ChangesetOutput{}, fmt.Errorf("failed to confirm instructions: %w", err)
-					}
-				}
-			}
 		default:
 			return cldf.ChangesetOutput{}, fmt.Errorf("invalid pool type: %s", remoteTokenPoolConfig.SolPoolType)
 		}
@@ -1753,206 +1520,12 @@ func getInstructionsForLockRelease(
 	return ixns, nil
 }
 
-func getNewSetupInstructionsForCCTP(
-	e cldf.Environment,
-	chain cldf_solana.Chain,
-	chainState solanastateview.CCIPChainState,
-	cfg RemoteChainTokenPoolConfig,
-	evmChainSelector uint64,
-	rateLimiterConfig RateLimiterConfig,
-	onChainEVMPoolConfig cctp_token_pool.RemoteConfig,
-) ([]solana.Instruction, error) {
-	e.Logger.Infow("getNewSetupInstructionsForCCTP", "remote_chain_selector", evmChainSelector, "token_pubkey", cfg.SolTokenPubKey.String())
-	tokenPubKey := cfg.SolTokenPubKey
-	tokenPool := chainState.CCTPTokenPool
-	contractType := shared.CCTPTokenPool
-	poolConfigPDA, remoteChainConfigPDA := getPoolPDAs(tokenPubKey, tokenPool, evmChainSelector)
-	ixns := make([]solana.Instruction, 0)
-	authority := GetAuthorityForIxn(
-		&e,
-		chain,
-		chainState,
-		contractType,
-		tokenPubKey,
-		cfg.Metadata,
-	)
-	e.Logger.Infow("getNewSetupInstructionsForCCTP", "authority", authority.String())
-	onChainEVMPoolConfigWithoutPoolAddress := cctp_token_pool.RemoteConfig{
-		TokenAddress:  onChainEVMPoolConfig.TokenAddress,
-		PoolAddresses: []cctp_token_pool.RemoteAddress{},
-		Decimals:      onChainEVMPoolConfig.Decimals,
-	}
-
-	ixConfigure, err := cctp_token_pool.NewInitChainRemoteConfigInstruction(
-		evmChainSelector,
-		tokenPubKey,
-		onChainEVMPoolConfigWithoutPoolAddress,
-		poolConfigPDA,
-		remoteChainConfigPDA,
-		authority,
-		solana.SystemProgramID,
-	).ValidateAndBuild()
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate instructions: %w", err)
-	}
-	ixns = append(ixns, ixConfigure)
-
-	if rateLimiterConfig.Inbound.Enabled || rateLimiterConfig.Outbound.Enabled {
-		ixDummyRates, err := cctp_token_pool.NewSetChainRateLimitInstruction(
-			evmChainSelector,
-			tokenPubKey,
-			cctp_token_pool.RateLimitConfig{
-				Enabled:  false,
-				Capacity: 0,
-				Rate:     0,
-			},
-			cctp_token_pool.RateLimitConfig{
-				Enabled:  false,
-				Capacity: 0,
-				Rate:     0,
-			},
-			poolConfigPDA,
-			remoteChainConfigPDA,
-			authority,
-		).ValidateAndBuild()
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate instructions: %w", err)
-		}
-		ixns = append(ixns, ixDummyRates)
-	}
-	ixRates, err := cctp_token_pool.NewSetChainRateLimitInstruction(
-		evmChainSelector,
-		tokenPubKey,
-		rateLimiterConfig.Inbound,
-		rateLimiterConfig.Outbound,
-		poolConfigPDA,
-		remoteChainConfigPDA,
-		authority,
-	).ValidateAndBuild()
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate instructions: %w", err)
-	}
-	ixns = append(ixns, ixRates)
-
-	ixAppend, err := cctp_token_pool.NewAppendRemotePoolAddressesInstruction(
-		evmChainSelector,
-		tokenPubKey,
-		onChainEVMPoolConfig.PoolAddresses, // evm supports multiple remote pools per token
-		poolConfigPDA,
-		remoteChainConfigPDA,
-		authority,
-		solana.SystemProgramID,
-	).ValidateAndBuild()
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate instructions: %w", err)
-	}
-	ixns = append(ixns, ixAppend)
-
-	return ixns, nil
-}
-
-func getInstructionsForCCTP(
-	e cldf.Environment,
-	chain cldf_solana.Chain,
-	envState solanastateview.CCIPOnChainState,
-	solChainState solanastateview.CCIPChainState,
-	cfg RemoteChainTokenPoolConfig,
-	evmChainSelector uint64,
-	evmRemoteConfig EVMRemoteConfig,
-) ([]solana.Instruction, error) {
-	e.Logger.Infow("getInstructionsForCCTP", "remote_chain_selector", evmChainSelector, "token_pubkey", cfg.SolTokenPubKey.String())
-	tokenPubKey := cfg.SolTokenPubKey
-	tokenPool := solChainState.CCTPTokenPool
-	contractType := shared.CCTPTokenPool
-	poolConfigPDA, remoteChainConfigPDA := getPoolPDAs(tokenPubKey, tokenPool, evmChainSelector)
-	ixns := make([]solana.Instruction, 0)
-	authority := GetAuthorityForIxn(
-		&e,
-		chain,
-		solChainState,
-		contractType,
-		tokenPubKey,
-		cfg.Metadata,
-	)
-
-	onChainEVMPoolConfig, err := getOnChainEVMPoolConfig(e, envState, evmChainSelector, evmRemoteConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get on chain evm pool config: %w", err)
-	}
-
-	isSupportedChain, baseChainConfigAccount, err := isSupportedChain(chain, tokenPubKey, tokenPool, shared.CCTPTokenPool, evmChainSelector)
-	if err != nil {
-		return nil, fmt.Errorf("failed to check if chain is supported: %w", err)
-	}
-	if isSupportedChain {
-		// override the rate limits if the chain is already supported
-		e.Logger.Infof("overriding rate limits for chain %d", evmChainSelector)
-		ixRates, err := cctp_token_pool.NewSetChainRateLimitInstruction(
-			evmChainSelector,
-			tokenPubKey,
-			evmRemoteConfig.RateLimiterConfig.Inbound,
-			evmRemoteConfig.RateLimiterConfig.Outbound,
-			poolConfigPDA,
-			remoteChainConfigPDA,
-			authority,
-		).ValidateAndBuild()
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate instructions: %w", err)
-		}
-		ixns = append(ixns, ixRates)
-		if !bytes.Equal(baseChainConfigAccount.Remote.TokenAddress.Address, onChainEVMPoolConfig.TokenAddress.Address) || evmRemoteConfig.OverrideConfig {
-			e.Logger.Infof("overriding remote config for chain %d", evmChainSelector)
-			ixConfigure, err := cctp_token_pool.NewEditChainRemoteConfigInstruction(
-				evmChainSelector,
-				tokenPubKey,
-				onChainEVMPoolConfig,
-				poolConfigPDA,
-				remoteChainConfigPDA,
-				authority,
-				solana.SystemProgramID,
-			).ValidateAndBuild()
-			if err != nil {
-				return nil, fmt.Errorf("failed to generate instructions: %w", err)
-			}
-			ixns = append(ixns, ixConfigure)
-		} else {
-			// diff between [existing remote pool addresses on solana chain] vs [what was just derived from evm chain]
-			diff := poolDiff(baseChainConfigAccount.Remote.PoolAddresses, onChainEVMPoolConfig.PoolAddresses)
-			if len(diff) > 0 {
-				e.Logger.Infof("adding new pool addresses for chain %d", evmChainSelector)
-				ixAppend, err := cctp_token_pool.NewAppendRemotePoolAddressesInstruction(
-					evmChainSelector,
-					tokenPubKey,
-					diff, // evm supports multiple remote pools per token
-					poolConfigPDA,
-					remoteChainConfigPDA,
-					authority,
-					solana.SystemProgramID,
-				).ValidateAndBuild()
-				if err != nil {
-					return nil, fmt.Errorf("failed to generate instructions: %w", err)
-				}
-				ixns = append(ixns, ixAppend)
-			}
-		}
-	} else {
-		ixns, err = getNewSetupInstructionsForCCTP(e, chain, solChainState, cfg, evmChainSelector, evmRemoteConfig.RateLimiterConfig, onChainEVMPoolConfig)
-		if err != nil {
-			return nil, fmt.Errorf("failed to generate instructions: %w", err)
-		}
-	}
-
-	return ixns, nil
-}
-
 // ADD TOKEN POOL LOOKUP TABLE
 type TokenPoolLookupTableConfig struct {
-	ChainSelector            uint64
-	TokenPubKey              solana.PublicKey
-	PoolType                 cldf.ContractType
-	Metadata                 string
-	CCTPTokenMessengerMinter solana.PublicKey
-	CCTPMessageTransmitter   solana.PublicKey
+	ChainSelector uint64
+	TokenPubKey   solana.PublicKey
+	PoolType      cldf.ContractType
+	Metadata      string
 	// ForceDatastoreOverwrite permits this changeset to overwrite a lookup-table ref that already
 	// exists in the environment datastore. Without it, re-adding a lookup table for the same
 	// (mint, pool type, metadata) is rejected during validation rather than silently replacing it.
@@ -2055,48 +1628,6 @@ func AddTokenPoolLookupTable(e cldf.Environment, cfg TokenPoolLookupTableConfig)
 			feeTokenConfigPDA,     // 8
 			routerPoolSignerPDA,   // 9
 		}
-	case shared.CCTPTokenPool:
-		messageTransmitterPDA, _, err := solana.FindProgramAddress([][]byte{[]byte("message_transmitter")}, cfg.CCTPMessageTransmitter)
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to calculate message transmitter: %w", err)
-		}
-		tokenMessenger, _, err := solana.FindProgramAddress([][]byte{[]byte("token_messenger")}, cfg.CCTPTokenMessengerMinter)
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to calculate token messenger: %w", err)
-		}
-		tokenMinter, _, err := solana.FindProgramAddress([][]byte{[]byte("token_minter")}, cfg.CCTPTokenMessengerMinter)
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to calculate token minter: %w", err)
-		}
-		minterLocalToken, _, err := solana.FindProgramAddress([][]byte{[]byte("local_token"), tokenPubKey.Bytes()}, cfg.CCTPTokenMessengerMinter)
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to calculate minter local token: %w", err)
-		}
-		eventAuthority, _, err := solana.FindProgramAddress([][]byte{[]byte("__event_authority")}, cfg.CCTPTokenMessengerMinter)
-		if err != nil {
-			return cldf.ChangesetOutput{}, fmt.Errorf("failed to calculate token message minter authority: %w", err)
-		}
-		list = append(list,
-			table,                 // 0
-			tokenAdminRegistryPDA, // 1
-			tokenPool,             // 2
-			tokenPoolConfigPDA,    // 3
-			poolTokenAccount,      // 4 - writable
-			tokenPoolSigner,       // 5 - writable
-			tokenProgram,          // 6
-			tokenPubKey,           // 7 - writable
-			feeTokenConfigPDA,     // 8
-			routerPoolSignerPDA,   // 9
-			// -- CCTP custom entries --
-			messageTransmitterPDA,        // 10 - writable
-			cfg.CCTPTokenMessengerMinter, // 11
-			solana.SystemProgramID,       // 12
-			cfg.CCTPMessageTransmitter,   // 13
-			tokenMessenger,               // 14
-			tokenMinter,                  // 15
-			minterLocalToken,             // 16 - writable
-			eventAuthority,               // 17
-		)
 	default:
 		return cldf.ChangesetOutput{}, errors.New("unsupported pool type")
 	}
@@ -2166,8 +1697,6 @@ func (cfg TokenPoolOpsCfg) Validate(e cldf.Environment, state solanastateview.CC
 			remoteChainConfigAccount = solBurnMintTokenPool.ChainConfig{}
 		case shared.LockReleaseTokenPool:
 			remoteChainConfigAccount = solLockReleaseTokenPool.ChainConfig{}
-		case shared.CCTPTokenPool:
-			remoteChainConfigAccount = cctp_token_pool.ChainConfig{}
 		default:
 			return fmt.Errorf("invalid pool type: %s", cfg.PoolType)
 		}
@@ -2281,37 +1810,6 @@ func TokenPoolOps(e cldf.Environment, cfg TokenPoolOpsCfg) (cldf.ChangesetOutput
 		}
 		if cfg.SetRouterCfg != nil {
 			ix, err = solLockReleaseTokenPool.NewSetRouterInstruction(
-				cfg.SetRouterCfg.Router,
-				poolConfigPDA,
-				tokenPubKey,
-				authority,
-				tokenPool,
-				programData.Address,
-			).ValidateAndBuild()
-			if err != nil {
-				return cldf.ChangesetOutput{}, fmt.Errorf("failed to generate instructions: %w", err)
-			}
-			ixns = append(ixns, ix)
-		}
-	case shared.CCTPTokenPool:
-		runSafely(func() {
-			cctp_token_pool.SetProgramID(tokenPool)
-		})
-		if cfg.DeleteChainCfg != nil {
-			ix, err = cctp_token_pool.NewDeleteChainConfigInstruction(
-				cfg.DeleteChainCfg.RemoteChainSelector,
-				tokenPubKey,
-				poolConfigPDA,
-				remoteChainConfigPDA,
-				authority,
-			).ValidateAndBuild()
-			if err != nil {
-				return cldf.ChangesetOutput{}, fmt.Errorf("failed to generate instructions: %w", err)
-			}
-			ixns = append(ixns, ix)
-		}
-		if cfg.SetRouterCfg != nil {
-			ix, err = cctp_token_pool.NewSetRouterInstruction(
 				cfg.SetRouterCfg.Router,
 				poolConfigPDA,
 				tokenPubKey,
@@ -2608,19 +2106,6 @@ func SetRateLimitAdmin(e cldf.Environment, cfg SetRateLimitAdminConfig) (cldf.Ch
 				solLockReleaseTokenPool.SetProgramID(tokenPool)
 			})
 			ix, err = solLockReleaseTokenPool.NewSetRateLimitAdminInstruction(
-				tokenPubKey,
-				rateLimitAdminConfig.NewRateLimitAdmin,
-				poolConfigPDA,
-				authority,
-			).ValidateAndBuild()
-			if err != nil {
-				return cldf.ChangesetOutput{}, fmt.Errorf("failed to generate instructions: %w", err)
-			}
-		case shared.CCTPTokenPool:
-			runSafely(func() {
-				cctp_token_pool.SetProgramID(tokenPool)
-			})
-			ix, err = cctp_token_pool.NewSetRateLimitAdminInstruction(
 				tokenPubKey,
 				rateLimitAdminConfig.NewRateLimitAdmin,
 				poolConfigPDA,

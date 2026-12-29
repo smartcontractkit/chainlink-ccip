@@ -34,12 +34,10 @@ import (
 
 	solOffRamp "github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/ccip_offramp"
 	solRouter "github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/ccip_router"
-	"github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/cctp_token_pool"
 	solFeeQuoter "github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/fee_quoter"
 	solRmnRemote "github.com/smartcontractkit/chainlink-ccip/chains/solana/gobindings/v1_6_4/rmn_remote"
 	solCommonUtil "github.com/smartcontractkit/chainlink-ccip/chains/solana/utils/common"
 	solState "github.com/smartcontractkit/chainlink-ccip/chains/solana/utils/state"
-	solTokens "github.com/smartcontractkit/chainlink-ccip/chains/solana/utils/tokens"
 )
 
 func getTypeToProgramDeployName() map[cldf.ContractType]string {
@@ -54,7 +52,6 @@ func getTypeToProgramDeployName() map[cldf.ContractType]string {
 		utils.McmProgramType:              solutils.ProgMCM,
 		utils.TimelockProgramType:         solutils.ProgTimelock,
 		shared.Receiver:                   solutils.ProgTestCCIPReceiver,
-		shared.CCTPTokenPool:              solutils.ProgCCTPTokenPool,
 	}
 }
 
@@ -96,7 +93,6 @@ type UpgradeConfig struct {
 	NewRMNRemoteVersion            *semver.Version
 	NewBurnMintTokenPoolVersion    *semver.Version
 	NewLockReleaseTokenPoolVersion *semver.Version
-	NewCCTPTokenPoolVersion        *semver.Version
 	NewAccessControllerVersion     *semver.Version
 	NewMCMVersion                  *semver.Version
 	NewTimelockVersion             *semver.Version
@@ -109,6 +105,25 @@ type UpgradeConfig struct {
 }
 
 func (cfg UpgradeConfig) Validate(e cldf.Environment, chainSelector uint64) error {
+	versions := []struct {
+		name    string
+		version *semver.Version
+	}{
+		{name: "NewFeeQuoterVersion", version: cfg.NewFeeQuoterVersion},
+		{name: "NewRouterVersion", version: cfg.NewRouterVersion},
+		{name: "NewRMNRemoteVersion", version: cfg.NewRMNRemoteVersion},
+		{name: "NewBurnMintTokenPoolVersion", version: cfg.NewBurnMintTokenPoolVersion},
+		{name: "NewLockReleaseTokenPoolVersion", version: cfg.NewLockReleaseTokenPoolVersion},
+		{name: "NewAccessControllerVersion", version: cfg.NewAccessControllerVersion},
+		{name: "NewMCMVersion", version: cfg.NewMCMVersion},
+		{name: "NewTimelockVersion", version: cfg.NewTimelockVersion},
+		{name: "NewOffRampVersion", version: cfg.NewOffRampVersion},
+	}
+	for _, v := range versions {
+		if err := utils.ValidateDeployableContractSemver(v.version); err != nil {
+			return fmt.Errorf("invalid %s: %w", v.name, err)
+		}
+	}
 	if cfg.NewFeeQuoterVersion == nil && cfg.NewRouterVersion == nil && cfg.NewOffRampVersion == nil {
 		return nil
 	}
@@ -134,6 +149,11 @@ func (c DeployChainContractsConfig) Validate(e cldf.Environment, existingState s
 	}
 	if err := c.UpgradeConfig.Validate(e, c.ChainSelector); err != nil {
 		return fmt.Errorf("invalid UpgradeConfig: %w", err)
+	}
+	if c.BuildConfig != nil {
+		if err := c.BuildConfig.Validate(); err != nil {
+			return fmt.Errorf("invalid BuildConfig: %w", err)
+		}
 	}
 	if _, exists := existingState.SupportedChains()[c.ChainSelector]; !exists {
 		return fmt.Errorf("chain %d not supported", c.ChainSelector)
@@ -353,15 +373,11 @@ func shouldInitialize(e cldf.Environment, chain cldf_solana.Chain, justDeployed 
 	if justDeployed {
 		return true, nil
 	}
-	_, err := chain.Client.GetAccountInfo(e.GetContext(), configPDA)
-	switch {
-	case err == nil:
-		return false, nil
-	case errors.Is(err, solRpc.ErrNotFound):
-		return true, nil
-	default:
+	exists, err := accountExists(e, chain, configPDA)
+	if err != nil {
 		return false, fmt.Errorf("failed to check config account %s: %w", configPDA, err)
 	}
+	return !exists, nil
 }
 
 func deployChainContractsSolana(
@@ -571,19 +587,25 @@ func deployChainContractsSolana(
 		config.BurnMintTokenPoolMetadata = []string{shared.CLLMetadata}
 	}
 	for _, metadata := range config.BurnMintTokenPoolMetadata {
+		var (
+			burnMintTokenPool      solana.PublicKey
+			tokenPoolTxns          []mcmsTypes.Transaction
+			deployedOrUpgradedPool bool
+		)
 		switch {
 		case chainState.BurnMintTokenPools[metadata].IsZero():
 			e.Logger.Infow("Deploying new burn mint token pool", "metadata", metadata)
-			burnMintTokenPool, err := DeployAndMaybeSaveToAddressBook(e, chain, ab, ds, shared.BurnMintTokenPool, *common_utils.Version_1_0_0, false, metadata)
+			burnMintTokenPool, err = DeployAndMaybeSaveToAddressBook(e, chain, ab, ds, shared.BurnMintTokenPool, *common_utils.Version_1_0_0, false, metadata)
 			if err != nil {
 				return batches, fmt.Errorf("failed to deploy program: %w", err)
 			}
-			burnMintTokenPools = append(burnMintTokenPools, burnMintTokenPool)
+			deployedOrUpgradedPool = true
 			// Solana pool programs are keyed by pool-set metadata (not token), so that is their
 			// datastore qualifier.
 		case config.UpgradeConfig.NewBurnMintTokenPoolVersion != nil:
 			e.Logger.Infow("Upgrading existing burn mint token pool", "addr", chainState.BurnMintTokenPools[metadata].String())
-			burnMintTokenPool := chainState.BurnMintTokenPools[metadata]
+			burnMintTokenPool = chainState.BurnMintTokenPools[metadata]
+			deployedOrUpgradedPool = true
 			if metadata != shared.CLLMetadata {
 				newBuildConfig := BuildSolanaConfig{
 					SolanaContractVersion: config.BuildConfig.SolanaContractVersion,
@@ -601,16 +623,31 @@ func deployChainContractsSolana(
 					return batches, fmt.Errorf("failed to build solana: %w", err)
 				}
 			}
-			newTxns, err := generateUpgradeTxns(e, chain, ab, ds, config, config.UpgradeConfig.NewBurnMintTokenPoolVersion, chainState.BurnMintTokenPools[metadata], shared.BurnMintTokenPool)
+			tokenPoolTxns, err = generateUpgradeTxns(e, chain, ab, ds, config, config.UpgradeConfig.NewBurnMintTokenPoolVersion, burnMintTokenPool, shared.BurnMintTokenPool)
 			if err != nil {
 				return batches, fmt.Errorf("failed to generate upgrade txns: %w", err)
 			}
-			batches = appendBatchOperation(batches, chain.Selector, newTxns)
-			burnMintTokenPools = append(burnMintTokenPools, burnMintTokenPool)
 		default:
 			e.Logger.Infow("Using existing burn mint token pool", "addr", chainState.BurnMintTokenPools[metadata].String())
-			burnMintTokenPools = append(burnMintTokenPools, chainState.BurnMintTokenPools[metadata])
+			burnMintTokenPool = chainState.BurnMintTokenPools[metadata]
 		}
+		if deployedOrUpgradedPool {
+			// Initialize the global config when it is missing: fresh deployments and pools upgraded
+			// from versions predating the global config (<0.1.1). Existing global configs are a no-op.
+			if err := ensureTokenPoolGlobalConfig(
+				e,
+				chain,
+				burnMintTokenPool,
+				shared.BurnMintTokenPool,
+				ccipRouterProgram,
+				rmnRemoteAddress,
+				&tokenPoolTxns,
+			); err != nil {
+				return batches, fmt.Errorf("failed to initialize burn mint token pool global config: %w", err)
+			}
+		}
+		burnMintTokenPools = append(burnMintTokenPools, burnMintTokenPool)
+		batches = appendBatchOperation(batches, chain.Selector, tokenPoolTxns)
 	}
 
 	var lockReleaseTokenPools []solana.PublicKey
@@ -618,19 +655,25 @@ func deployChainContractsSolana(
 		config.LockReleaseTokenPoolMetadata = []string{shared.CLLMetadata}
 	}
 	for _, metadata := range config.LockReleaseTokenPoolMetadata {
+		var (
+			lockReleaseTokenPool   solana.PublicKey
+			tokenPoolTxns          []mcmsTypes.Transaction
+			deployedOrUpgradedPool bool
+		)
 		switch {
 		case chainState.LockReleaseTokenPools[metadata].IsZero():
 			e.Logger.Infow("Deploying new lock release token pool", "metadata", metadata)
-			lockReleaseTokenPool, err := DeployAndMaybeSaveToAddressBook(e, chain, ab, ds, shared.LockReleaseTokenPool, *common_utils.Version_1_0_0, false, metadata)
+			lockReleaseTokenPool, err = DeployAndMaybeSaveToAddressBook(e, chain, ab, ds, shared.LockReleaseTokenPool, *common_utils.Version_1_0_0, false, metadata)
 			if err != nil {
 				return batches, fmt.Errorf("failed to deploy program: %w", err)
 			}
-			lockReleaseTokenPools = append(lockReleaseTokenPools, lockReleaseTokenPool)
+			deployedOrUpgradedPool = true
 			// Solana pool programs are keyed by pool-set metadata (not token), so that is their
 			// datastore qualifier.
 		case config.UpgradeConfig.NewLockReleaseTokenPoolVersion != nil:
 			e.Logger.Infow("Upgrading existing lock release token pool", "addr", chainState.LockReleaseTokenPools[metadata].String())
-			lockReleaseTokenPool := chainState.LockReleaseTokenPools[metadata]
+			lockReleaseTokenPool = chainState.LockReleaseTokenPools[metadata]
+			deployedOrUpgradedPool = true
 			if metadata != shared.CLLMetadata {
 				newBuildConfig := BuildSolanaConfig{
 					SolanaContractVersion: config.BuildConfig.SolanaContractVersion,
@@ -648,52 +691,31 @@ func deployChainContractsSolana(
 					return batches, fmt.Errorf("failed to build solana: %w", err)
 				}
 			}
-			newTxns, err := generateUpgradeTxns(e, chain, ab, ds, config, config.UpgradeConfig.NewLockReleaseTokenPoolVersion, chainState.LockReleaseTokenPools[metadata], shared.LockReleaseTokenPool)
+			tokenPoolTxns, err = generateUpgradeTxns(e, chain, ab, ds, config, config.UpgradeConfig.NewLockReleaseTokenPoolVersion, lockReleaseTokenPool, shared.LockReleaseTokenPool)
 			if err != nil {
 				return batches, fmt.Errorf("failed to generate upgrade txns: %w", err)
 			}
-			lockReleaseTokenPools = append(lockReleaseTokenPools, lockReleaseTokenPool)
-			batches = appendBatchOperation(batches, chain.Selector, newTxns)
 		default:
 			e.Logger.Infow("Using existing lock release token pool", "addr", chainState.LockReleaseTokenPools[metadata].String())
-			lockReleaseTokenPools = append(lockReleaseTokenPools, chainState.LockReleaseTokenPools[metadata])
+			lockReleaseTokenPool = chainState.LockReleaseTokenPools[metadata]
 		}
-	}
-
-	var cctpTokenPool solana.PublicKey
-	metadata := shared.CLLMetadata
-	switch {
-	case chainState.CCTPTokenPool.IsZero():
-		cctpTokenPool, err = DeployAndMaybeSaveToAddressBook(e, chain, ab, ds, shared.CCTPTokenPool, *common_utils.Version_1_0_0, false, metadata)
-		if err != nil {
-			return batches, fmt.Errorf("failed to deploy program: %w", err)
+		if deployedOrUpgradedPool {
+			// Initialize the global config when it is missing: fresh deployments and pools upgraded
+			// from versions predating the global config (<0.1.1). Existing global configs are a no-op.
+			if err := ensureTokenPoolGlobalConfig(
+				e,
+				chain,
+				lockReleaseTokenPool,
+				shared.LockReleaseTokenPool,
+				ccipRouterProgram,
+				rmnRemoteAddress,
+				&tokenPoolTxns,
+			); err != nil {
+				return batches, fmt.Errorf("failed to initialize lock release token pool global config: %w", err)
+			}
 		}
-	case config.UpgradeConfig.NewCCTPTokenPoolVersion != nil:
-		cctpTokenPool = chainState.CCTPTokenPool
-		newTxns, err := generateUpgradeTxns(e, chain, ab, ds, config, config.UpgradeConfig.NewCCTPTokenPoolVersion, cctpTokenPool, shared.CCTPTokenPool)
-		if err != nil {
-			return batches, fmt.Errorf("failed to generate upgrade txns: %w", err)
-		}
-		batches = appendBatchOperation(batches, chain.Selector, newTxns)
-	default:
-		e.Logger.Infow("Using existing CCTP token pool", "addr", chainState.CCTPTokenPool.String())
-		cctpTokenPool = chainState.CCTPTokenPool
-	}
-
-	// CCTP token pool initialization
-	// Only initialize the global config when it does not yet exist. Checking account existence
-	// (not borsh-decode) skips an already-initialized global config instead of re-initializing it.
-	cctpConfigPDA, _ := solTokens.TokenPoolGlobalConfigPDA(cctpTokenPool)
-	_, cctpCfgErr := chain.Client.GetAccountInfo(e.GetContext(), cctpConfigPDA)
-	switch {
-	case cctpCfgErr == nil:
-		e.Logger.Infow("CCTP token pool global config already initialized, skipping initialization", "chain", chain.String())
-	case errors.Is(cctpCfgErr, solRpc.ErrNotFound):
-		if err2 := initializeCCTPTokenPoolGlobalConfig(e, chain, cctpTokenPool); err2 != nil {
-			return batches, err2
-		}
-	default:
-		return batches, fmt.Errorf("failed to check CCTP token pool global config account %s: %w", cctpConfigPDA, cctpCfgErr)
+		lockReleaseTokenPools = append(lockReleaseTokenPools, lockReleaseTokenPool)
+		batches = appendBatchOperation(batches, chain.Selector, tokenPoolTxns)
 	}
 
 	// MCMS Upgrade
@@ -755,8 +777,6 @@ func deployChainContractsSolana(
 		rmnRemoteAddress,
 		rmnRemoteConfigPDA,
 		rmnRemoteCursePDA,
-		// cctp token pool
-		cctpTokenPool,
 	}
 	lookupTableKeys = append(lookupTableKeys, burnMintTokenPools...)
 	lookupTableKeys = append(lookupTableKeys, lockReleaseTokenPools...)
@@ -951,43 +971,6 @@ func initializeRMNRemote(
 		return fmt.Errorf("failed to confirm setEventAuthorities: %w", err)
 	}
 	e.Logger.Infow("Initialized rmn remote", "chain", chain.String())
-	return nil
-}
-
-func initializeCCTPTokenPoolGlobalConfig(
-	e cldf.Environment,
-	chain cldf_solana.Chain,
-	cctpTokenPoolProgram solana.PublicKey,
-) error {
-	e.Logger.Debugw("Initializing CCTP token pool global config", "chain", chain.String(), "cctpTokenPoolProgram", cctpTokenPoolProgram.String())
-	programData, err := getSolProgramData(e, chain, cctpTokenPoolProgram)
-	if err != nil {
-		return fmt.Errorf("failed to get solana router program data: %w", err)
-	}
-	config, err := solTokens.TokenPoolGlobalConfigPDA(cctpTokenPoolProgram)
-	if err != nil {
-		return fmt.Errorf("failed to calculate the token pool global config PDA: %w", err)
-	}
-
-	ix, err := cctp_token_pool.NewInitGlobalConfigInstruction(
-		config,
-		chain.DeployerKey.PublicKey(),
-		solana.SystemProgramID,
-		cctpTokenPoolProgram,
-		programData.Address,
-	).ValidateAndBuild()
-	if err != nil {
-		return fmt.Errorf("failed to build instruction: %w", err)
-	}
-	ixData, err := ix.Data()
-	if err != nil {
-		return fmt.Errorf("failed to extract data payload for CCTP token pool init global config instruction: %w", err)
-	}
-	initGlobalCfgIx := solana.NewInstruction(cctpTokenPoolProgram, ix.Accounts(), ixData)
-	if err := chain.Confirm([]solana.Instruction{initGlobalCfgIx}); err != nil {
-		return fmt.Errorf("failed to confirm initializeCCTPTokenPoolGlobalConfig: %w", err)
-	}
-	e.Logger.Infow("Initialized CCTP token pool's global config", "chain", chain.String())
 	return nil
 }
 
