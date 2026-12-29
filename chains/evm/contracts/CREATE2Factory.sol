@@ -106,7 +106,7 @@ contract CREATE2Factory is ITypeAndVersion, Ownable2StepMsgSender {
   function computeAddress(
     bytes memory creationCode,
     bytes32 salt
-  ) external view returns (address) {
+  ) external view virtual returns (address) {
     return Create2.computeAddress(salt, keccak256(creationCode), address(this));
   }
 
