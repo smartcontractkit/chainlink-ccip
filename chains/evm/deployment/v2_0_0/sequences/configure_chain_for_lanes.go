@@ -843,6 +843,7 @@ func configureCommitteeVerifierAsSource(
 		writes = append(writes, report.Output)
 	}
 
+	// A zero config keeps the current onchain value.
 	if !cv.AllowedFinalityConfig.IsZero() {
 		desiredFinality := cv.AllowedFinalityConfig.Raw()
 		currentFinalityReport, err := cldf_ops.ExecuteOperation(b, committee_verifier.GetAllowedFinalityConfig, chain, contract.FunctionInput[struct{}]{

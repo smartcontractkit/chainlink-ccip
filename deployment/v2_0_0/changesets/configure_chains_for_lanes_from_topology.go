@@ -37,8 +37,10 @@ type committeeVerifierRemoteChainInput struct {
 }
 
 type committeeVerifierInputConfig struct {
-	CommitteeQualifier    string
-	RemoteChains          map[uint64]committeeVerifierRemoteChainInput
+	CommitteeQualifier string
+	RemoteChains       map[uint64]committeeVerifierRemoteChainInput
+	// AllowedFinalityConfig sets the allowed finality on the CommitteeVerifier.
+	// When nil, the current onchain value does not change.
 	AllowedFinalityConfig *finality.Config
 }
 
@@ -192,14 +194,6 @@ func ConfigureChainsForLanesFromTopology(
 		// derived from the topology and resolve the verifier contract addresses.
 		enriched := make([]enrichedChainConfig, 0, len(chains))
 		for _, chainCfg := range chains {
-			localFamily, err := chainsel.GetSelectorFamily(chainCfg.ChainSelector)
-			if err != nil {
-				return deployment.ChangesetOutput{}, fmt.Errorf("failed to get chain family for local chain %d: %w", chainCfg.ChainSelector, err)
-			}
-			localAdapter, ok := chainFamilyRegistry.GetChainFamily(localFamily)
-			if !ok {
-				return deployment.ChangesetOutput{}, fmt.Errorf("no adapter registered for local chain family %q", localFamily)
-			}
 
 			committeeVerifiers := make([]adapters.CommitteeVerifierConfig[datastore.AddressRef], 0, len(chainCfg.CommitteeVerifiers))
 			for _, verifierInput := range chainCfg.CommitteeVerifiers {
@@ -242,12 +236,14 @@ func ConfigureChainsForLanesFromTopology(
 					return deployment.ChangesetOutput{}, fmt.Errorf("failed to resolve committee verifier contracts for chain %d qualifier %q: %w", chainCfg.ChainSelector, verifierInput.CommitteeQualifier, err)
 				}
 
-				allowedFinality := localAdapter.GetDefaultFinalityConfig()
+				// A nil AllowedFinalityConfig keeps the current onchain value.
+				// The zero config tells the chain family sequence to skip the finality write.
+				var allowedFinality finality.Config
 				if verifierInput.AllowedFinalityConfig != nil {
 					allowedFinality = *verifierInput.AllowedFinalityConfig
-				}
-				if err := allowedFinality.Validate(); err != nil {
-					return deployment.ChangesetOutput{}, fmt.Errorf("invalid effective AllowedFinalityConfig for committee verifier on chain %d: %w", chainCfg.ChainSelector, err)
+					if err := allowedFinality.Validate(); err != nil {
+						return deployment.ChangesetOutput{}, fmt.Errorf("invalid AllowedFinalityConfig for committee verifier on chain %d: %w", chainCfg.ChainSelector, err)
+					}
 				}
 
 				committeeVerifiers = append(committeeVerifiers, adapters.CommitteeVerifierConfig[datastore.AddressRef]{
