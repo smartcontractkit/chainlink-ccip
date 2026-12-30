@@ -270,6 +270,12 @@ func (it *IntTest) Start() *testhelpers.OCR3Runner[[]byte] {
 	ctx := it.t.Context()
 	err := homeChain.Start(ctx)
 	require.NoError(it.t, err, "failed to start home chain poller")
+	// Start launches the polling goroutine asynchronously. Wait for the initial fetch to complete
+	// before closing the poller below, otherwise Close can cancel the fetch and leave the state empty.
+	require.Eventually(it.t, func() bool {
+		fChain, err := homeChain.GetFChain()
+		return err == nil && len(fChain) == len(chainConfigInfos)
+	}, 5*time.Second, time.Millisecond, "home chain poller did not load chain configs")
 	mockAddrCodec := internal.NewMockAddressCodecHex(it.t)
 	tkObs, err := observer.NewConfigBasedCompositeObservers(
 		ctx,
