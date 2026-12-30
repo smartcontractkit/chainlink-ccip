@@ -264,24 +264,24 @@ func TestCCIPRouter(t *testing.T) {
 			// WSOL //
 			//////////
 
-			wsolPDA, _, aerr := state.FindFqBillingTokenConfigPDA(solana.SolMint, config.FeeQuoterProgram)
+			wsolPDA, _, aerr := state.FindFqBillingTokenConfigPDA(solana.WrappedSol, config.FeeQuoterProgram)
 			require.NoError(t, aerr)
-			wsolReceiver, _, rerr := tokens.FindAssociatedTokenAddress(config.SPLTokenProgram, solana.SolMint, config.BillingSignerPDA)
+			wsolReceiver, _, rerr := tokens.FindAssociatedTokenAddress(config.SPLTokenProgram, solana.WrappedSol, config.BillingSignerPDA)
 			require.NoError(t, rerr)
-			wsolEvmConfigPDA, _, perr := state.FindFqPerChainPerTokenConfigPDA(config.EvmChainSelector, solana.SolMint, config.FeeQuoterProgram)
+			wsolEvmConfigPDA, _, perr := state.FindFqPerChainPerTokenConfigPDA(config.EvmChainSelector, solana.WrappedSol, config.FeeQuoterProgram)
 			require.NoError(t, perr)
-			wsolUserATA, _, uerr := tokens.FindAssociatedTokenAddress(config.SPLTokenProgram, solana.SolMint, user.PublicKey())
+			wsolUserATA, _, uerr := tokens.FindAssociatedTokenAddress(config.SPLTokenProgram, solana.WrappedSol, user.PublicKey())
 			require.NoError(t, uerr)
-			wsolAnotherUserATA, _, auerr := tokens.FindAssociatedTokenAddress(config.SPLTokenProgram, solana.SolMint, anotherUser.PublicKey())
+			wsolAnotherUserATA, _, auerr := tokens.FindAssociatedTokenAddress(config.SPLTokenProgram, solana.WrappedSol, anotherUser.PublicKey())
 			require.NoError(t, auerr)
-			wsolTokenlessUserATA, _, tuerr := tokens.FindAssociatedTokenAddress(config.SPLTokenProgram, solana.SolMint, tokenlessUser.PublicKey())
+			wsolTokenlessUserATA, _, tuerr := tokens.FindAssociatedTokenAddress(config.SPLTokenProgram, solana.WrappedSol, tokenlessUser.PublicKey())
 			require.NoError(t, tuerr)
-			wsolFeeAggregatorATA, _, fuerr := tokens.FindAssociatedTokenAddress(config.SPLTokenProgram, solana.SolMint, feeAggregator.PublicKey())
+			wsolFeeAggregatorATA, _, fuerr := tokens.FindAssociatedTokenAddress(config.SPLTokenProgram, solana.WrappedSol, feeAggregator.PublicKey())
 			require.NoError(t, fuerr)
 
 			// persist the WSOL config for later use
 			wsol.program = config.SPLTokenProgram
-			wsol.mint = solana.SolMint
+			wsol.mint = solana.WrappedSol
 			wsol.fqBillingConfigPDA = wsolPDA
 			wsol.userATA = wsolUserATA
 			wsol.anotherUserATA = wsolAnotherUserATA
@@ -2139,7 +2139,7 @@ func TestCCIPRouter(t *testing.T) {
 					Accounts: wsol,
 					Config: fee_quoter.BillingTokenConfig{
 						Enabled: true,
-						Mint:    solana.SolMint,
+						Mint:    solana.WrappedSol,
 						UsdPerToken: fee_quoter.TimestampedPackedU224{
 							Value:     smallValue,
 							Timestamp: validTimestamp,
@@ -5844,7 +5844,7 @@ func TestCCIPRouter(t *testing.T) {
 		require.NoError(t, err)
 		senderSvmDestChainConfigPDA, _, err := solana.FindProgramAddress([][]byte{[]byte("remote_chain_config"), common.Uint64ToLE(config.SvmChainSelector)}, config.CcipBaseSender)
 		require.NoError(t, err)
-		wsolATAIx, wsolSenderATA, err := tokens.CreateAssociatedTokenAccount(config.SPLTokenProgram, solana.SolMint, senderPDA, user.PublicKey())
+		wsolATAIx, wsolSenderATA, err := tokens.CreateAssociatedTokenAccount(config.SPLTokenProgram, solana.WrappedSol, senderPDA, user.PublicKey())
 		require.NoError(t, err)
 		link22ATAIx, link22SenderATA, err := tokens.CreateAssociatedTokenAccount(config.Token2022Program, link22.mint, senderPDA, user.PublicKey())
 		require.NoError(t, err)
