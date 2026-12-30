@@ -169,7 +169,7 @@ func TestVerifyDeployed_PostHook_LoadNetworksError(t *testing.T) {
 		},
 	})
 	require.Error(t, err)
-	require.ErrorContains(t, err, "verify hook: load networks: failed to load network config")
+	require.ErrorContains(t, err, "verify hook: load networks: domain config not found")
 }
 
 func TestRequireVerified_PreHook_DataStoreError(t *testing.T) {
