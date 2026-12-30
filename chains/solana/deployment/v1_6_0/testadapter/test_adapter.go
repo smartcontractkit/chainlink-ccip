@@ -196,7 +196,7 @@ func (a *SVMAdapter) SendMessage(ctx context.Context, destChainSelector uint64, 
 	// 	return 0, messageID,fmt.Errorf("failed to update prices: %w", err)
 	// }
 
-	feeToken := solana.SolMint
+	feeToken := solana.WrappedSol
 	sender := a.DeployerKey
 	destinationChainStatePDA, _ := state.FindDestChainStatePDA(destChainSelector, routerID)
 	noncePDA, _ := state.FindNoncePDA(destChainSelector, sender.PublicKey(), routerID)
@@ -399,7 +399,7 @@ func (a *SVMAdapter) SetReceiverRejectAll(ctx context.Context, t *testing.T, rej
 }
 
 func (a *SVMAdapter) NativeFeeToken() string {
-	return solana.SolMint.String()
+	return solana.WrappedSol.String()
 }
 
 var _ testadapters.ExtraArgsDataSource = (*SVMAdapter)(nil)

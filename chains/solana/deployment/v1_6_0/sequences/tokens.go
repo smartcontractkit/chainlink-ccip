@@ -1342,7 +1342,7 @@ func (a *SolanaAdapter) DeployTokenPoolForToken() *cldf_ops.Sequence[tokenapi.De
 
 			mintAuthority := utils.GetTokenMintAuthority(chain, tokenMint)
 			// make pool mint_authority for token, if necessary
-			if input.PoolType == common_utils.BurnMintTokenPool.String() && tokenMint != solana.SolMint {
+			if input.PoolType == common_utils.BurnMintTokenPool.String() && tokenMint != solana.WrappedSol {
 				if mintAuthority.String() == chain.DeployerKey.PublicKey().String() {
 					ixn, err := tokens.SetTokenMintAuthority(
 						tokenProgramId,
