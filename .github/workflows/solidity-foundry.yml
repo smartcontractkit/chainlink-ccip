@@ -82,7 +82,9 @@ jobs:
 
       # required for code coverage report generation
       - name: Setup LCOV
-        uses: hrishikesh-kadam/setup-lcov@f5da1b26b0dcf5d893077a3c4f29cf78079c841d # v1.0.0
+        uses: hrishikesh-kadam/setup-lcov@6c1aa0cc9e1c02f9f58f01ac599f1064ccc83470 # v1.1.0
+        with:
+          ref: v2.4
 
       - name: Run coverage for ccip
         working-directory: chains/evm
