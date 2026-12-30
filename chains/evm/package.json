@@ -47,6 +47,6 @@
     "semver": "^7.8.6",
     "solhint": "^6.2.5",
     "solhint-plugin-chainlink-solidity": "github:smartcontractkit/chainlink-solhint-rules#v1.2.1",
-    "forge-std": "github:foundry-rs/forge-std#v1.16.1"
+    "forge-std": "github:foundry-rs/forge-std#v1.18.0"
   }
 }

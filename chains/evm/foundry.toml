@@ -4,7 +4,7 @@ solc_version = '0.8.26'
 evm_version = 'paris'
 
 src = 'contracts'
-test = 'contracts'
+test = 'contracts/test'
 out = 'foundry-artifacts'
 cache_path = 'foundry-cache'
 libs = ["node_modules"]
@@ -18,7 +18,7 @@ gas_price = 1_000_000_000 # 1 gwei
 block_timestamp = 1785456000 # Thu Jul 30 2026
 block_number = 23_500_000
 deny = 'warnings'
-ignored_error_codes = ["code-size", 6546, 9207]
+ignored_error_codes = ["code-size", 6546, "transfer-deprecated"]
 
 # This profile should be used for testing CCIP locally and in CI.
 [profile.ccip]
@@ -32,6 +32,7 @@ optimizer_runs = 1
 optimizer_runs = 80_000
 via_ir = true
 extra_output_files = ["abi", "bin", "metadata"]
+ignored_error_codes = [6546, "transfer-deprecated"]
 
 [fmt]
 tab_width = 2
